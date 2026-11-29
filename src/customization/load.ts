@@ -62,9 +62,34 @@ export function validateBearMetalConfig(value: unknown): Readonly<BearMetalConfi
       callable(agentGithub.getPrivateKey, "config.agentIntegrations.github.getPrivateKey");
       if (agentGithub.dispatch !== undefined) {
         const dispatch = object(agentGithub.dispatch, "config.agentIntegrations.github.dispatch");
-        nonEmptyStringArray(dispatch.repositories, "config.agentIntegrations.github.dispatch.repositories");
-        nonEmptyStringArray(dispatch.workflows, "config.agentIntegrations.github.dispatch.workflows");
-        nonEmptyStringArray(dispatch.refs, "config.agentIntegrations.github.dispatch.refs");
+        if (!Array.isArray(dispatch.targets) || dispatch.targets.length === 0) {
+          throw new Error("config.agentIntegrations.github.dispatch.targets must be a non-empty array");
+        }
+        dispatch.targets.forEach((value: unknown, index: number) => {
+          const field = `config.agentIntegrations.github.dispatch.targets[${index}]`;
+          const target = object(value, field);
+          nonEmptyString(target.repository, `${field}.repository`);
+          nonEmptyString(target.workflow, `${field}.workflow`);
+          nonEmptyStringArray(target.refs, `${field}.refs`);
+          if (target.inputs !== undefined) {
+            for (const [key, value] of Object.entries(object(target.inputs, `${field}.inputs`))) {
+              const pattern = nonEmptyString(value, `${field}.inputs.${key}`);
+              try {
+                new RegExp(pattern);
+              } catch (error) {
+                throw new Error(`${field}.inputs.${key} must be a valid regular expression`, { cause: error });
+              }
+            }
+          }
+        });
+      }
+      if (agentGithub.rerun !== undefined) {
+        const rerun = object(agentGithub.rerun, "config.agentIntegrations.github.rerun");
+        nonEmptyStringArray(rerun.repositories, "config.agentIntegrations.github.rerun.repositories");
+        nonEmptyStringArray(rerun.events, "config.agentIntegrations.github.rerun.events");
+        if (positiveInteger(rerun.maxRunAttempts, "config.agentIntegrations.github.rerun.maxRunAttempts") < 2) {
+          throw new Error("config.agentIntegrations.github.rerun.maxRunAttempts must be at least 2");
+        }
       }
     }
     if (agentIntegrations.linear !== undefined) {

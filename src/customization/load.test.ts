@@ -78,10 +78,14 @@ describe("configuration validation", () => {
   it("validates the optional GitHub workflow dispatch policy", () => {
     const config = valid();
     const github = config.agentIntegrations!.github as NonNullable<typeof config.agentIntegrations>["github"] & { dispatch?: unknown };
-    github.dispatch = { repositories: ["acme/widgets"], workflows: ["release.yml"], refs: ["main"] };
+    github.dispatch = { targets: [{ repository: "acme/widgets", workflow: "e2e.yml", refs: ["*"], inputs: { stage: "dev|pr-[0-9]+" } }] };
     expect(validateBearMetalConfig(config).agentIntegrations!.github!.dispatch).toEqual(github.dispatch);
-    github.dispatch = { repositories: [], workflows: ["release.yml"], refs: ["main"] };
-    expect(() => validateBearMetalConfig(config)).toThrow("config.agentIntegrations.github.dispatch.repositories");
+    github.dispatch = { targets: [] };
+    expect(() => validateBearMetalConfig(config)).toThrow("config.agentIntegrations.github.dispatch.targets");
+    github.dispatch = { targets: [{ repository: "acme/widgets", workflow: "e2e.yml", refs: [] }] };
+    expect(() => validateBearMetalConfig(config)).toThrow("config.agentIntegrations.github.dispatch.targets[0].refs");
+    github.dispatch = { targets: [{ repository: "acme/widgets", workflow: "e2e.yml", refs: ["*"], inputs: { stage: "pr-(" } }] };
+    expect(() => validateBearMetalConfig(config)).toThrow("config.agentIntegrations.github.dispatch.targets[0].inputs.stage must be a valid regular expression");
   });
   it("validates the optional CI deferral timeout", () => {
     expect(validateBearMetalConfig({ ...valid(), ciDeferralMaxMs: 7_200_000 }).ciDeferralMaxMs).toBe(7_200_000);

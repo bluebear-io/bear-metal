@@ -8,6 +8,7 @@ export interface WorkerPromptOptions {
   customSystemPrompt?: string;
   hasAgentTools?: boolean;
   hasSlackRead?: boolean;
+  hasGithubRerun?: boolean;
   /** Set when a role narrowed the tools: the names the agent actually has. */
   allowedTools?: readonly string[];
 }
@@ -51,6 +52,9 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
         "1. Check out the existing PR branch.",
         "2. If any PR context has `mergeable: false`, the head branch conflicts with its base. Rebase / merge the base branch into the PR head, resolve the conflicts.",
         "3. For each failed check: read the code and logs, find the root cause, fix it.",
+        ...(opts?.hasGithubRerun
+          ? ["   When the root cause is a transient failure the PR's changes cannot cause (a runner timeout or shutdown, a GitHub or network error), re-run it with `github_rerun` instead of asking a human. When the run cannot be re-run again, report the repeated failure through `respond_to_ticket_reporter`."]
+          : []),
         "4. For each open comment: read the context and respond using the tools above.",
         "5. Call `push_for_review` once all code changes are done.",
         "   OR call `respond_to_ticket_reporter` if you are blocked and need human input.",

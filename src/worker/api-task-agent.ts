@@ -31,8 +31,8 @@ const logger = createLogger({
 const ALWAYS_KEPT = new Set(["submit_result"]);
 // A task without a ticket never changes the repository, whatever its profile allows.
 const CHANGE_TOOLS = new Set(["edit", "write"]);
-/** Dispatching a workflow can change the repository through CI. */
-const WRITE_GATEWAY_TOOLS = new Set(["github_dispatch"]);
+/** Dispatching or re-running a workflow can change the repository through CI. */
+const WRITE_GATEWAY_TOOLS = new Set(["github_dispatch", "github_rerun"]);
 // The clone's credentials are removed before the agent starts, so git in bash cannot push.
 /** No prompts, no SSH (it overrides core.sshCommand) or SSH agent, and no host Git config with its credential helpers. */
 const READ_ONLY_GIT_ENV: NodeJS.ProcessEnv = {

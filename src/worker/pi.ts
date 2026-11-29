@@ -30,6 +30,7 @@ import type {
   AgentToolName,
   AgentToolResponse,
 } from "../agent-tools/types.js";
+import { GITHUB_RERUN_TARGETS } from "../agent-tools/github-rerun.js";
 import { SLACK_READ_OPERATIONS } from "../agent-tools/slack-read.js";
 import { redactCredentials, redactSensitiveText } from "../agent-tools/transport.js";
 import { redactTraceText, traceText } from "./trace.js";
@@ -376,6 +377,7 @@ export async function runPiWorker(input: {
     customSystemPrompt: input.systemPrompt ?? undefined,
     hasAgentTools: agentTools.some((tool) => toolNames.includes(tool.name)),
     hasSlackRead: toolNames.includes("slack_read"),
+    hasGithubRerun: toolNames.includes("github_rerun"),
     allowedTools: input.allowedTools === undefined ? undefined : toolNames,
   });
   input.onTraceEvent?.("prompt", { text: redactTraceText(prompt) });
@@ -667,7 +669,7 @@ async function readAgentsMd(repoRoot: string): Promise<string | undefined> {
 }
 
 const MAX_AGENT_TOOL_RESULT_CHARS = 64_000;
-const AGENT_TOOL_NAMES = new Set<AgentToolName>(["github_read", "linear_read", "slack_read", "web_get", "github_dispatch"]);
+const AGENT_TOOL_NAMES = new Set<AgentToolName>(["github_read", "linear_read", "slack_read", "web_get", "github_dispatch", "github_rerun"]);
 
 export function createAgentGatewayTools(
   gateway: AgentToolGatewayLike,
@@ -737,7 +739,7 @@ export function createAgentGatewayTools(
     defineTool({
       name: "github_dispatch",
       label: "Dispatch GitHub workflow",
-      description: "Dispatch an allowed GitHub Actions workflow through the Agent GitHub App.",
+      description: "Dispatch an allowed GitHub Actions workflow through the Agent GitHub App. Each allowed workflow has its own refs and may limit input values; a denial names what is allowed.",
       parameters: Type.Object({
         repository: Type.String({ description: "Repository in owner/name form." }),
         workflow: Type.String({ description: "Workflow file name or id." }),
@@ -745,6 +747,22 @@ export function createAgentGatewayTools(
         inputs: Type.Optional(Type.Object({}, { additionalProperties: true })),
       }),
       execute: async (_id, params) => execute("github_dispatch", params as Record<string, unknown>),
+    }),
+    defineTool({
+      name: "github_rerun",
+      label: "Re-run GitHub Actions",
+      description: "Re-run a GitHub Actions workflow run, only its failed jobs, or one job through the Agent GitHub App. Each run may be re-run a limited number of times.",
+      parameters: Type.Object({
+        repository: Type.String({ description: "Repository in owner/name form." }),
+        target: Type.Unsafe({
+          type: "string",
+          enum: [...GITHUB_RERUN_TARGETS],
+          description: "run: every job of the run; failed_jobs: the run's failed jobs and their dependents; job: one job and its dependents.",
+        }),
+        runId: Type.Optional(Type.Number({ description: "Workflow run id, for target run or failed_jobs." })),
+        jobId: Type.Optional(Type.Number({ description: "Job id, for target job." })),
+      }),
+      execute: async (_id, params) => execute("github_rerun", params as Record<string, unknown>),
     }),
   ];
   const available = new Set(gateway.availableTools());

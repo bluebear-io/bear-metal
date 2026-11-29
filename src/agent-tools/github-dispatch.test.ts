@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createGitHubDispatchHandler } from "./github-dispatch.js";
 
 const policy = {
-  repositories: ["acme/widgets"],
-  workflows: ["release.yml", "12345"],
-  refs: ["main", "refs/heads/release"],
+  targets: [
+    { repository: "acme/widgets", workflow: "release.yml", refs: ["main", "refs/heads/release"] },
+    { repository: "acme/widgets", workflow: "12345", refs: ["main"] },
+    { repository: "acme/widgets", workflow: "e2e.yml", refs: ["*"], inputs: { stage: "dev|pr-[0-9]+" } },
+  ],
 };
 const context = {
   taskId: "DEN-4082",
@@ -47,7 +49,22 @@ describe("github_dispatch", () => {
     await expect(handler({ repository: "other/repo", workflow: "release.yml", ref: "main" }, context)).rejects.toMatchObject({ code: "dispatch_repository_denied" });
     await expect(handler({ repository: "acme/widgets", workflow: "unknown.yml", ref: "main" }, context)).rejects.toMatchObject({ code: "dispatch_workflow_denied" });
     await expect(handler({ repository: "acme/widgets", workflow: "release.yml", ref: "dev" }, context)).rejects.toMatchObject({ code: "dispatch_ref_denied" });
+    await expect(handler({ repository: "acme/widgets", workflow: "12345", ref: "refs/heads/release" }, context)).rejects.toMatchObject({ code: "dispatch_ref_denied" });
+    await expect(handler({ repository: "acme/widgets", workflow: "e2e.yml", ref: "feature/x", inputs: { stage: "prod" } }, context)).rejects.toMatchObject({ code: "dispatch_input_denied" });
+    await expect(handler({ repository: "acme/widgets", workflow: "e2e.yml", ref: "feature/x", inputs: { stage: "pr-12x" } }, context)).rejects.toMatchObject({ code: "dispatch_input_denied" });
     expect(getInstallationToken).not.toHaveBeenCalled();
+  });
+
+  it("dispatches a target on any ref when its refs allow `*` and its inputs match", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    const handler = createGitHubDispatchHandler({ tokenProvider: { getInstallationToken: async () => "token" }, policy, fetch });
+
+    await handler({ repository: "acme/widgets", workflow: "e2e.yml", ref: "feature/den-1-x", inputs: { stage: "pr-12", agent: "codex" } }, context);
+
+    expect(fetch).toHaveBeenCalledWith(
+      "https://api.github.com/repos/acme/widgets/actions/workflows/e2e.yml/dispatches",
+      expect.objectContaining({ body: JSON.stringify({ ref: "feature/den-1-x", inputs: { stage: "pr-12", agent: "codex" } }) }),
+    );
   });
 
   it("allows a configured repository outside the current task repository", async () => {

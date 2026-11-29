@@ -8,11 +8,20 @@ export interface GitHubDispatchTokenProvider {
   getInstallationToken(): Promise<string>;
 }
 
-export type GitHubDispatchPolicy = {
-  repositories: readonly string[];
-  workflows: readonly string[];
+export type GitHubDispatchTarget = {
+  repository: string;
+  workflow: string;
+  /** Refs the workflow may run on; `*` allows any ref. */
   refs: readonly string[];
+  /** Regular expressions that a given input's whole value must match; unlisted inputs are not limited. */
+  inputs?: Readonly<Record<string, string>>;
 };
+
+export type GitHubDispatchPolicy = {
+  targets: readonly GitHubDispatchTarget[];
+};
+
+const ANY_REF = "*";
 
 export type GitHubDispatchOptions = {
   tokenProvider: GitHubDispatchTokenProvider;
@@ -28,13 +37,15 @@ type DispatchInput = {
   inputs: Record<string, string | number | boolean>;
 };
 
+type CompiledTarget = Omit<GitHubDispatchTarget, "inputs"> & { inputs: ReadonlyMap<string, RegExp> };
+
 export function createGitHubDispatchHandler(options: GitHubDispatchOptions): AgentToolHandler {
-  validatePolicy(options.policy);
+  const targets = compilePolicy(options.policy);
   const fetch = options.fetch ?? globalThis.fetch;
 
   return async (rawArgs, context) => {
     const input = parseInput(rawArgs);
-    authorize(input, options.policy);
+    authorize(input, targets);
     return dispatch(fetch, options, input, context.signal);
   };
 }
@@ -131,16 +142,33 @@ function parseInput(args: Record<string, unknown>): DispatchInput {
   return { repository, workflow, ref, inputs };
 }
 
-function authorize(input: DispatchInput, policy: GitHubDispatchPolicy): void {
-  if (!policy.repositories.includes(input.repository)) throw githubError("dispatch_repository_denied", `Repository ${input.repository} is not allowed`);
-  if (!policy.workflows.includes(input.workflow)) throw githubError("dispatch_workflow_denied", `Workflow ${input.workflow} is not allowed`);
-  if (!policy.refs.includes(input.ref)) throw githubError("dispatch_ref_denied", `Ref ${input.ref} is not allowed`);
+function authorize(input: DispatchInput, targets: readonly CompiledTarget[]): void {
+  const inRepository = targets.filter((target) => target.repository === input.repository);
+  if (inRepository.length === 0) throw githubError("dispatch_repository_denied", `Repository ${input.repository} is not allowed`);
+  const target = inRepository.find((candidate) => candidate.workflow === input.workflow);
+  if (!target) {
+    const allowed = inRepository.map((candidate) => candidate.workflow).join(", ");
+    throw githubError("dispatch_workflow_denied", `Workflow ${input.workflow} is not allowed in ${input.repository}; allowed: ${allowed}`);
+  }
+  if (!target.refs.includes(ANY_REF) && !target.refs.includes(input.ref)) {
+    throw githubError("dispatch_ref_denied", `Ref ${input.ref} is not allowed for ${input.workflow}; allowed: ${target.refs.join(", ")}`);
+  }
+  for (const [key, pattern] of target.inputs) {
+    if (Object.hasOwn(input.inputs, key) && !pattern.test(String(input.inputs[key]))) {
+      throw githubError("dispatch_input_denied", `Input ${key} of ${input.workflow} must match ${pattern.source}`);
+    }
+  }
 }
 
-function validatePolicy(policy: GitHubDispatchPolicy): void {
-  if (!policy || policy.repositories.length === 0 || policy.workflows.length === 0 || policy.refs.length === 0) {
-    throw new Error("GitHub dispatch policy requires non-empty repositories, workflows, and refs");
-  }
+function compilePolicy(policy: GitHubDispatchPolicy): CompiledTarget[] {
+  if (!policy || policy.targets.length === 0) throw new Error("GitHub dispatch policy requires at least one target");
+  return policy.targets.map((target) => {
+    if (!target.repository || !target.workflow || target.refs.length === 0) {
+      throw new Error("Every GitHub dispatch target requires a repository, a workflow, and non-empty refs");
+    }
+    const inputs = new Map(Object.entries(target.inputs ?? {}).map(([key, pattern]) => [key, new RegExp(`^(?:${pattern})$`)]));
+    return { repository: target.repository, workflow: target.workflow, refs: target.refs, inputs };
+  });
 }
 
 function sanitizeInputs(inputs: DispatchInput["inputs"]): Record<string, string | number | boolean> {

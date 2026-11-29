@@ -271,15 +271,16 @@ The first app is required. The Bear Metal harness uses it for trusted repository
 5. Open **Install App**, install it on the organization, and choose all or selected repositories.
 6. Copy the numeric installation ID from the installation URL, such as `github.com/settings/installations/123456789`, into `github.installationId`.
 
-The second app is optional. When configured as `agentIntegrations.github`, it gives the coding agent runtime GitHub tools while letting you fine-tune exactly which repositories and GitHub surfaces it can access. Omit it and the agent receives neither `github_read` nor `github_dispatch`; it can still work with the source already cloned into its workspace.
+The second app is optional. When configured as `agentIntegrations.github`, it gives the coding agent runtime GitHub tools while letting you fine-tune exactly which repositories and GitHub surfaces it can access. Omit it and the agent receives none of `github_read`, `github_dispatch` and `github_rerun`; it can still work with the source already cloned into its workspace.
 
 1. Create and install a separate GitHub App using the same ID, key, and installation steps above.
 2. Grant **Metadata: Read** plus read permissions for every surface the agent should inspect, such as **Contents**, **Pull requests**, **Issues**, **Checks**, **Commit statuses**, and **Actions**.
-3. Grant **Actions: Read and write** only if the agent may dispatch workflows. GitHub groups dispatch with broader Actions-write permission; Bear Metal exposes only configured workflow dispatches.
+3. Grant **Actions: Read and write** only if the agent may dispatch or re-run workflows. GitHub groups both with broader Actions-write permission; Bear Metal exposes only configured workflow dispatches and re-runs.
 4. Configure its App ID, installation ID, and private-key getter under `agentIntegrations.github`.
-5. To expose `github_dispatch`, also configure its `repositories`, `workflows`, and `refs` policy. Without that policy, only `github_read` is exposed.
+5. To expose `github_dispatch`, configure `dispatch.targets`: one entry per allowed workflow, with its `repository`, `workflow` (file name or id), the `refs` it may run on (`*` allows any ref), and optional `inputs`, a map from input name to a regular expression its whole value must match (for example `{ stage: "dev|pr-[0-9]+" }` keeps a test workflow off production). Without that policy, `github_dispatch` is not exposed.
+6. To expose `github_rerun`, which re-runs a workflow run, its failed jobs, or one job, configure `rerun` with `repositories`, the trigger `events` of runs that may be re-run (for example `["pull_request"]`, so release and deploy runs stay out of reach), and `maxRunAttempts`, the highest attempt a re-run may create (`2` allows one re-run per run, so a repeating failure comes back to a human).
 
-Repository selection and app permissions jointly bound both agent GitHub tools. Bear Metal mints and refreshes the Agent GitHub App's installation token because GitHub installation tokens expire after one hour. `github_read` can only issue GET requests, while `github_dispatch` can only invoke configured workflow-dispatch targets.
+Repository selection and app permissions jointly bound the agent GitHub tools. Bear Metal mints and refreshes the Agent GitHub App's installation token because GitHub installation tokens expire after one hour. `github_read` can only issue GET requests, `github_dispatch` can only invoke configured workflow-dispatch targets on their refs and with matching inputs, and `github_rerun` can only re-run runs of configured repositories and events below the attempt limit.
 
 ### Linear
 

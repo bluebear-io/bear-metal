@@ -36,9 +36,22 @@ export interface BearMetalConfig {
       getPrivateKey: SecretGetter;
       /** Omit to keep workflow dispatch disabled while provider reads remain available. */
       dispatch?: {
+        targets: {
+          repository: string;
+          workflow: string;
+          /** `*` allows any ref. */
+          refs: string[];
+          /** Input name to a regular expression its whole value must match. */
+          inputs?: Record<string, string>;
+        }[];
+      };
+      /** Omit to keep re-running workflow runs and jobs disabled. */
+      rerun?: {
         repositories: string[];
-        workflows: string[];
-        refs: string[];
+        /** Trigger events of the runs that may be re-run, such as `pull_request`. */
+        events: string[];
+        /** The highest attempt a re-run may create: 2 allows one re-run of each run. */
+        maxRunAttempts: number;
       };
     };
     linear?: {
@@ -180,7 +193,7 @@ export interface TaskCustomization {
 export const AGENT_TOOL_CHOICES = [
   "read", "grep", "find", "ls", "edit", "write", "bash",
   "commit_changes", "push_for_review", "attach_ticket_evidence",
-  "github_read", "linear_read", "slack_read", "web_get", "github_dispatch",
+  "github_read", "linear_read", "slack_read", "web_get", "github_dispatch", "github_rerun",
 ] as const;
 export type AgentToolChoice = (typeof AGENT_TOOL_CHOICES)[number];
 
