@@ -98,6 +98,7 @@ const agentToolHandlers = createAgentToolHandlers({
   linear: agentLinearTokenProvider,
   slack: agentSlack,
   githubDispatchPolicy: agentConfig?.github?.dispatch,
+  githubRerunPolicy: agentConfig?.github?.rerun,
   web: agentConfig?.web,
 });
 const agentToolGateway = Object.keys(agentToolHandlers).length > 0

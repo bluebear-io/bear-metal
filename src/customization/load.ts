@@ -66,6 +66,14 @@ export function validateBearMetalConfig(value: unknown): Readonly<BearMetalConfi
         nonEmptyStringArray(dispatch.workflows, "config.agentIntegrations.github.dispatch.workflows");
         nonEmptyStringArray(dispatch.refs, "config.agentIntegrations.github.dispatch.refs");
       }
+      if (agentGithub.rerun !== undefined) {
+        const rerun = object(agentGithub.rerun, "config.agentIntegrations.github.rerun");
+        nonEmptyStringArray(rerun.repositories, "config.agentIntegrations.github.rerun.repositories");
+        nonEmptyStringArray(rerun.events, "config.agentIntegrations.github.rerun.events");
+        if (positiveInteger(rerun.maxRunAttempts, "config.agentIntegrations.github.rerun.maxRunAttempts") < 2) {
+          throw new Error("config.agentIntegrations.github.rerun.maxRunAttempts must be at least 2");
+        }
+      }
     }
     if (agentIntegrations.linear !== undefined) {
       const agentLinear = object(agentIntegrations.linear, "config.agentIntegrations.linear");

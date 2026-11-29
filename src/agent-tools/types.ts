@@ -1,4 +1,4 @@
-export type AgentToolName = "github_read" | "linear_read" | "slack_read" | "web_get" | "github_dispatch";
+export type AgentToolName = "github_read" | "linear_read" | "slack_read" | "web_get" | "github_dispatch" | "github_rerun";
 
 export type AgentToolProvider = "github" | "linear" | "slack" | "web";
 
