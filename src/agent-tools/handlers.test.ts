@@ -7,7 +7,7 @@ describe("agent tool handler construction", () => {
   it("constructs only handlers backed by configured capabilities", async () => {
     const handlers = createAgentToolHandlers({
       github: { getInstallationToken: vi.fn(async () => "agent-github-token") },
-      githubDispatchPolicy: { repositories: ["acme/widgets"], workflows: ["test.yml"], refs: ["main"] },
+      githubDispatchPolicy: { targets: [{ repository: "acme/widgets", workflow: "test.yml", refs: ["main"] }] },
       web: {},
     });
 

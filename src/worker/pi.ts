@@ -739,7 +739,7 @@ export function createAgentGatewayTools(
     defineTool({
       name: "github_dispatch",
       label: "Dispatch GitHub workflow",
-      description: "Dispatch an allowed GitHub Actions workflow through the Agent GitHub App.",
+      description: "Dispatch an allowed GitHub Actions workflow through the Agent GitHub App. Each allowed workflow has its own refs and may limit input values; a denial names what is allowed.",
       parameters: Type.Object({
         repository: Type.String({ description: "Repository in owner/name form." }),
         workflow: Type.String({ description: "Workflow file name or id." }),

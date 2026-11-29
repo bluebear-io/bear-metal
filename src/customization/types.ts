@@ -36,9 +36,14 @@ export interface BearMetalConfig {
       getPrivateKey: SecretGetter;
       /** Omit to keep workflow dispatch disabled while provider reads remain available. */
       dispatch?: {
-        repositories: string[];
-        workflows: string[];
-        refs: string[];
+        targets: {
+          repository: string;
+          workflow: string;
+          /** `*` allows any ref. */
+          refs: string[];
+          /** Input name to a regular expression its whole value must match. */
+          inputs?: Record<string, string>;
+        }[];
       };
       /** Omit to keep re-running workflow runs and jobs disabled. */
       rerun?: {

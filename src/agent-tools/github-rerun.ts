@@ -143,12 +143,21 @@ async function githubRequest(
   if (!response.ok) {
     const message = providerMessage(body, contentType);
     throw githubError(
-      response.status === 401 || response.status === 403 ? "github_rerun_permission_denied" : "github_rerun_failed",
+      errorCode(response.status, message),
       `GitHub ${method} ${resource} returned HTTP ${response.status}${message ? `: ${message}` : ""}`,
       response.status,
     );
   }
   return { body, contentType };
+}
+
+/** GitHub also answers 403 when a run cannot be re-run yet (still in progress, too old), which is not a permission problem. */
+function errorCode(status: number, message: string | undefined): string {
+  if (status === 401) return "github_rerun_permission_denied";
+  if (status === 403) {
+    return message && /not accessible by integration|permission/i.test(message) ? "github_rerun_permission_denied" : "github_rerun_rejected";
+  }
+  return "github_rerun_failed";
 }
 
 function jsonObject({ body, contentType }: { body: Buffer; contentType: string | null }): Record<string, unknown> {

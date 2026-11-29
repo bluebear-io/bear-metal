@@ -69,15 +69,18 @@ describe("github_rerun", () => {
     expect(posts).toEqual([]);
   });
 
-  it("reports GitHub's reason when it rejects the re-run", async () => {
+  it.each([
+    ["This workflow run is not completed", "github_rerun_rejected"],
+    ["Resource not accessible by integration", "github_rerun_permission_denied"],
+  ])("tells a 403 saying %s apart as %s", async (message, code) => {
     const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => init?.method === "POST"
-      ? json({ message: "This workflow run is not completed" }, 403)
+      ? json({ message }, 403)
       : json({ event: "pull_request", run_attempt: 1 }));
     const handler = createGitHubRerunHandler({ tokenProvider: { getInstallationToken: async () => "token" }, policy, fetch });
 
     await expect(handler({ repository: "acme/widgets", target: "run", runId: 7 }, context)).rejects.toMatchObject({
-      code: "github_rerun_permission_denied",
-      message: expect.stringContaining("This workflow run is not completed"),
+      code,
+      message: expect.stringContaining(message),
     });
   });
 });
