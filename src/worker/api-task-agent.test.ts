@@ -232,17 +232,18 @@ describe("API task agent", () => {
     expect(await run(task, { config: config(undefined, { maxTokens: 100 }) })).toMatchObject({ status: "budget", error: "Token budget of 100 reached" });
   });
 
-  it("keeps the read-only gateway tools but not github_dispatch", async () => {
+  it("keeps the read-only gateway tools but not the write tools github_dispatch and github_rerun", async () => {
     const task = await createTask({ outputSchema: undefined });
     let toolNames: string[] = [];
     sessionFactory.mockImplementation(async (options) => {
       toolNames = options.customTools.map((candidate: Tool) => candidate.name);
       return fakeSession(async ({ tools }) => { await tool(tools, "submit_result").execute("1", { message: "Looked" }); })(options);
     });
-    const gateway = { availableTools: () => ["github_read", "github_dispatch"], execute: async () => ({ ok: true, result: null }) } as unknown as NonNullable<Parameters<typeof runApiTaskAgent>[0]["gateway"]>;
+    const gateway = { availableTools: () => ["github_read", "github_dispatch", "github_rerun"], execute: async () => ({ ok: true, result: null }) } as unknown as NonNullable<Parameters<typeof runApiTaskAgent>[0]["gateway"]>;
     expect(await run(task, { gateway })).toMatchObject({ status: "succeeded" });
     expect(toolNames).toContain("github_read");
     expect(toolNames).not.toContain("github_dispatch");
+    expect(toolNames).not.toContain("github_rerun");
   });
 
   it("reports a failure to read token usage instead of the abort it causes", async () => {
