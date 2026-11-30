@@ -170,7 +170,7 @@ export async function runPiWorker(input: {
   const giveUp = defineTool({
     name: "give_up",
     label: "Give up",
-    description: "You failed and cannot continue on this pull request. Posts why on the Linear ticket and hands the ticket back to a human: Bear Metal stops working on it until a human delegates it again. Never use it because the pull request waits for human review or approval, or because nothing needs to change.",
+    description: "You failed and cannot continue on this pull request. Posts why on the Linear ticket and hands the ticket back to a human: Bear Metal stops working on it until a human delegates it again. Never use it because nothing needs to change.",
     parameters: Type.Object({
       text: Type.String({ description: "Why you cannot continue and what a human must do: the exact comment body to post to Linear." }),
     }),

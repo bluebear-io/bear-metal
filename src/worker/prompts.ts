@@ -34,7 +34,7 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
         ...(!opts?.allowedTools || opts.allowedTools.includes("update_pull_request")
           ? ["When the pull request's title or description no longer matches its code, correct it with `update_pull_request`."]
           : []),
-        "Waiting for human review or approval is the normal end of an iteration, not a blocker. When nothing else needs to change, handle each open comment and finish.",
+        "When nothing else needs to change, handle each open comment and finish.",
         "Call `give_up` only when you failed and cannot continue. It posts to Linear, removes Bear Metal's delegation, and stops all work until a human re-delegates the ticket.",
         "",
         "For every open comment in `openComments`, you MUST choose exactly one action:",
