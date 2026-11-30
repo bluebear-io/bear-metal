@@ -15,6 +15,7 @@ import {
 import { SqlDbClient, type DbClient, type DispatchTaskInput } from "../db/client.js";
 import { Scheduler, type GitHubSource, type LinearSource, type TicketHandler } from "./scheduler.js";
 import { makeTicket } from "./test-helpers.js";
+import { LinearIssueNotFoundError } from "../shared/integrations/linear/client.js";
 import type { SlackIntegration } from "../shared/index.js";
 
 const logger = createLogger({ level: "silent", name: "test" });
@@ -108,8 +109,12 @@ class FakeLinear implements LinearSource {
   async findDelegatedTickets(_agentId: string): Promise<Ticket[]> {
     return this.todo;
   }
+  /** getTicket rejects with this error for the given id. */
+  readonly getTicketErrors = new Map<string, Error>();
   async getTicket(id: string): Promise<Ticket> {
     this.getTicketCalls.push(id);
+    const error = this.getTicketErrors.get(id);
+    if (error) throw error;
     return (
       this.refreshed[id] ??
       this.refreshed[id.toLowerCase()] ??
@@ -791,6 +796,46 @@ describe("Scheduler.tick", () => {
     await scheduler.stop();
 
     expect(await db.countTracked()).toBe(0);
+  });
+
+  it("releases a tracked ticket whose Linear issue no longer exists and marks it failed", async () => {
+    const db = await makeDb();
+    await seedCompletedTask(db, { state: "new", ticketId: "A", prs: [] }, { status: "done", prs: [prRef(7)] });
+    await seedCompletedTask(db, { state: "new", ticketId: "B", prs: [] }, { status: "done", prs: [prRef(8)] });
+    const linear = new FakeLinear([], { B: makeTicket("b") });
+    linear.getTicketErrors.set("a", new LinearIssueNotFoundError("a"));
+    const handler = new RecordingHandler(db);
+    const scheduler = buildScheduler({
+      linear,
+      github: new FakeGitHub({ status: status(openPr(8), true, false) }),
+      db,
+      handler,
+      concurrency: 2,
+    });
+
+    await scheduler.tick();
+    await scheduler.tick();
+    await scheduler.stop();
+
+    expect(linear.getTicketCalls.filter((id) => id === "a")).toHaveLength(1);
+    expect(await db.readTicketStatus("a")).toMatchObject({ status: "failed" });
+    expect(await db.countTracked()).toBe(1);
+    expect(handler.handled.map((ctx) => ctx.ticket.identifier)).toEqual(["B"]);
+  });
+
+  it("keeps a tracked ticket when reading it from Linear fails for another reason", async () => {
+    const db = await makeDb();
+    await seedCompletedTask(db, { state: "new", ticketId: "A", prs: [] }, { status: "done", prs: [prRef(7)] });
+    const linear = new FakeLinear([]);
+    linear.getTicketErrors.set("a", new Error("Linear rate limit exceeded"));
+    const scheduler = buildScheduler({ linear, github: new FakeGitHub(), db, handler: new RecordingHandler(db), concurrency: 1 });
+
+    await scheduler.tick();
+    await scheduler.stop();
+
+    expect(await db.countTracked()).toBe(1);
+    expect(linear.getTicketCalls).toContain("a");
+    expect((await db.readTicketStatus("a"))?.status).not.toBe("failed");
   });
 
   it("hands back and releases tickets that have reached the iteration limit", async () => {

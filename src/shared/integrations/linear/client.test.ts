@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LinearIntegration } from "./client.js";
+import { LinearIntegration, LinearIssueNotFoundError } from "./client.js";
 import type { TokenProvider } from "./token.js";
 
 const h = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   fileUploadFn: vi.fn(),
   createAttachmentFn: vi.fn(),
   AuthErr: class AuthenticationLinearError extends Error {},
+  InvalidInputErr: class InvalidInputLinearError extends Error {},
 }));
 
 vi.mock("@linear/sdk", () => {
@@ -59,7 +60,7 @@ vi.mock("@linear/sdk", () => {
       return h.createAttachmentFn(this.accessToken, input);
     }
   }
-  return { LinearClient, AuthenticationLinearError: h.AuthErr };
+  return { LinearClient, AuthenticationLinearError: h.AuthErr, InvalidInputLinearError: h.InvalidInputErr };
 });
 
 function fakeProvider(overrides: Partial<TokenProvider> = {}): TokenProvider {
@@ -233,11 +234,24 @@ describe("LinearIntegration getTicket", () => {
     await expect(linear.getTicket("DEN-1")).rejects.toThrow("Linear returned no data for issue DEN-1");
   });
 
-  it("throws a descriptive error when the issue is not found", async () => {
-    h.rawRequestFn.mockResolvedValue({ data: { issue: null } });
+  it.each([
+    ["an empty issue", () => h.rawRequestFn.mockResolvedValue({ data: { issue: null } })],
+    ["Linear's entity-not-found error", () => h.rawRequestFn.mockRejectedValue(
+      new h.InvalidInputErr("Entity not found: Issue - Could not find referenced Issue."),
+    )],
+  ])("reports %s as a missing issue", async (_case, arrange) => {
+    arrange();
     const linear = new LinearIntegration({ tokenProvider: fakeProvider() });
 
-    await expect(linear.getTicket("DEN-1")).rejects.toThrow("Linear issue DEN-1 not found");
+    await expect(linear.getTicket("DEN-1")).rejects.toThrow(LinearIssueNotFoundError);
+  });
+
+  it("keeps other invalid-input errors as they are", async () => {
+    const error = new h.InvalidInputErr("Argument Validation Error");
+    h.rawRequestFn.mockRejectedValue(error);
+    const linear = new LinearIntegration({ tokenProvider: fakeProvider() });
+
+    await expect(linear.getTicket("DEN-1")).rejects.toBe(error);
   });
 
   it("throws when the issue has no workflow state", async () => {
