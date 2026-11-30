@@ -239,6 +239,7 @@ if (runtimeConfig.apiOnly) {
     taskMaxReclaims: runtimeConfig.taskMaxReclaims,
     ciDeferralMaxMs,
     shouldRetryCi: customizationConfig.shouldRetryCi,
+    pullRequestFilter: customizationConfig.pullRequestFilter,
     maxIterations,
     slack,
   });

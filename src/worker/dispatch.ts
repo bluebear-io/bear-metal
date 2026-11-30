@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { DEFAULT_MAX_DURATION_MS, DEFAULT_MAX_TOKENS, type BearMetalConfig, type TaskProfile } from "../customization/types.js";
 import { buildTask, customizeAndResolve } from "../customization/task.js";
+import { filterPullRequestContext } from "../customization/pull-request-filter.js";
 import type { AgentToolGatewayLike } from "../agent-tools/types.js";
 import { createLogger } from "../shared/index.js";
 import { runWorkspaceBuilder, workspaceForTicket } from "./clone.js";
@@ -76,7 +77,7 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
       prs.map((pr) =>
         github.getPullRequestContext(pr).then((p) => {
           logger.debug({ owner: pr.owner, repo: pr.repo, number: pr.number }, "github PR context fetched");
-          return p;
+          return filterPullRequestContext(p, input.config.pullRequestFilter);
         }),
       ),
     ),
@@ -94,6 +95,21 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
       return { ...ctx, issueComments: ctx.issueComments.filter((c) => !completedIds.has(c.id)), completedIssueComments: ctx.issueComments.filter((c) => completedIds.has(c.id)) };
     }))
     : rawPullRequests;
+  if (state === "iteration") {
+    input.onTraceEvent?.("pull_request_inputs", {
+      pullRequests: pullRequests.map((pr, idx) => ({
+        pullRequest: `${prs[idx]!.owner}/${prs[idx]!.repo}#${prs[idx]!.number}`,
+        failedChecks: [
+          ...pr.failedCheckRuns.map((f) => (f.checkRun as { name?: unknown } | null)?.name ?? null),
+          ...pr.failedStatuses.map((f) => (f.status as { context?: unknown } | null)?.context ?? null),
+        ],
+        openReviewThreads: pr.unresolvedReviewThreads.map((t) => ({ id: t.id, lastAuthor: t.comments.at(-1)?.author ?? null })),
+        openComments: pr.issueComments.map((c) => ({ id: c.id, author: c.author, excerpt: c.body.slice(0, 200) })),
+        ignoredChecks: pr.ignoredChecks ?? [],
+        ignoredComments: pr.ignoredComments ?? [],
+      })),
+    });
+  }
   const ticketAttachments = ticket.attachments ?? [];
   const fromSlack = input.ticketIssueId && input.hasSlackLinkedTicket
     ? await input.hasSlackLinkedTicket(input.ticketIssueId)

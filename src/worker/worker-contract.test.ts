@@ -84,9 +84,24 @@ describe("worker contract", () => {
     expect(prompt).toMatch(/openComments/);
     expect(prompt).toMatch(/Never read, write, search, or cd outside the repository root/);
     expect(prompt).toMatch(/ABC-1/);
-    expect(prompt).toMatch(/respond_to_ticket_reporter/);
-    expect(prompt).toContain("The only valid way to finish is calling the above tools for each open comment, plus `push_for_review` if you wrote code, OR calling `respond_to_ticket_reporter` if you cannot proceed and need human input.");
-    expect(prompt).toContain("pauses work until a human re-delegates");
+    // The iteration registers give_up, not respond_to_ticket_reporter: the prompt must not name a tool the agent lacks.
+    expect(prompt).toMatch(/`give_up`/);
+    expect(prompt).not.toMatch(/respond_to_ticket_reporter/);
+    expect(prompt).toMatch(/`update_pull_request`/);
+    expect(prompt).not.toMatch(/ignoredChecks/);
+
+    const filtered = buildWorkerPrompt({
+      ...context,
+      pullRequests: [{
+        ...context.pullRequests[0]!,
+        ignoredChecks: ["Approval status"],
+        ignoredComments: [{ id: "IC_1", author: "vercel", excerpt: "Preview deployed" }],
+      }],
+    });
+    const taskContext = filtered.slice(filtered.indexOf("## Task Context"));
+    expect(filtered.slice(0, filtered.indexOf("## Task Context"))).toMatch(/ignoredChecks/);
+    expect(taskContext).toMatch(/"ignoredChecks": \[\s*"Approval status"\s*\]/);
+    expect(taskContext).not.toMatch(/Preview deployed/);
   });
 
   it("builds state-specific new task instructions with respond_to_ticket_reporter", () => {

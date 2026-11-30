@@ -59,7 +59,7 @@ const TraceRow = ({ event }: { event: AgentTraceEvent }) => {
       </td>
       <td className="whitespace-nowrap px-4 py-3">
         <span className="rounded-full border border-border-default px-2 py-0.5 text-xs font-medium text-text-secondary">
-          {event.kind === "tool_call" ? "agent" : event.kind === "prompt" ? "system" : "assistant"}
+          {event.kind === "tool_call" ? "agent" : event.kind === "prompt" || event.kind === "pull_request_inputs" ? "system" : "assistant"}
         </span>
       </td>
       <td className="px-4 py-3 text-sm text-text-primary">{traceLabel(event)}</td>
