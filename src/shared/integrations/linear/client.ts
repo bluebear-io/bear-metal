@@ -150,6 +150,22 @@ const GET_TICKET_CONTEXT_QUERY = `
   }
 `;
 
+interface GetTicketPeopleResponse {
+  issue: {
+    assignee: { id: string; url: string } | null;
+    creator: { id: string; url: string } | null;
+  } | null;
+}
+
+const GET_TICKET_PEOPLE_QUERY = `
+  query GetTicketPeople($id: String!) {
+    issue(id: $id) {
+      assignee { id url }
+      creator { id url }
+    }
+  }
+`;
+
 const GET_TICKET_COMMENTS_QUERY = `
   query GetTicketComments($id: String!, $after: String) {
     issue(id: $id) {
@@ -393,8 +409,17 @@ export class LinearIntegration implements Integration, CommentCapable<string> {
     });
   }
 
+  /** Starts the comment with a mention of the assignee, or of the creator when unassigned, so they are notified. */
   async leaveComment(ticketId: string, body: string): Promise<void> {
-    await this.withClient((client) => client.createComment({ issueId: ticketId, body }));
+    const agentId = await this.getAgentId();
+    await this.withClient(async (client) => {
+      const { data } = await client.client.rawRequest<GetTicketPeopleResponse, { id: string }>(GET_TICKET_PEOPLE_QUERY, { id: ticketId });
+      const issue = this.requireRawIssue(data, ticketId);
+      const recipient = [issue.assignee, issue.creator].find((user) => user !== null && user.id !== agentId);
+      // Linear turns a plain profile URL in comment markdown into a mention that notifies the user.
+      const mentionedBody = recipient ? `${recipient.url} ${body}` : body;
+      await client.createComment({ issueId: ticketId, body: mentionedBody });
+    });
   }
 
   /**
