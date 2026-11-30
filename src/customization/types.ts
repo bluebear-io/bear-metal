@@ -79,8 +79,6 @@ export interface BearMetalConfig {
   maxIterations?: number;
   /** Maximum time to wait for PR checks before sending a delayed-validation notification. */
   ciDeferralMaxMs?: number;
-  /** Return true when CI failures on this PR warrant another agent iteration. */
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>;
   /**
    * Excludes failed checks and PR conversation comments: an excluded item never triggers an iteration and is
    * left out of the agent's prompt, which lists the excluded check names. Each run's trace records what was excluded.

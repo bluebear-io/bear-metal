@@ -202,7 +202,6 @@ function buildScheduler(deps: {
   maxIterations?: number;
   slack?: SlackIntegration;
   ciDeferralMaxMs?: number;
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>;
   pullRequestFilter?: PullRequestFilter;
 }): Scheduler {
   return new Scheduler({
@@ -218,7 +217,6 @@ function buildScheduler(deps: {
     maxIterations: deps.maxIterations ?? 50,
     slack: deps.slack,
     ciDeferralMaxMs: deps.ciDeferralMaxMs,
-    shouldRetryCi: deps.shouldRetryCi,
     pullRequestFilter: deps.pullRequestFilter,
   });
 }
@@ -663,25 +661,20 @@ describe("Scheduler.tick", () => {
     expect(handler.triggers).toEqual(["delegated_back"]);
   });
 
-  it("lets a CI policy ignore a non-actionable check without suppressing other failures", async () => {
+  it("lets the pull-request filter ignore a non-actionable check without suppressing other failures", async () => {
     const db = await makeDb();
     await seedCompletedTask(db, { state: "new", ticketId: "A", prs: [] }, { status: "done", prs: [prRef(7)] });
     const ciStatus = status(openPr(7), true);
     ciStatus.context.failedCheckRuns.push({ checkRun: { name: "manual-gate" }, annotations: [] });
     const github = new FakeGitHub({ status: ciStatus });
     const handler = new RecordingHandler(db);
-    const seen: string[] = [];
     const scheduler = buildScheduler({
       linear: new FakeLinear([], { A: makeTicket("a") }), github, db, handler, concurrency: 1,
-      shouldRetryCi: async (result) => {
-        seen.push(result.pr.url);
-        return result.context.failedStatuses.length > 0 || result.context.failedCheckRuns.some(({ checkRun }) => (checkRun as { name: string }).name !== "manual-gate");
-      },
+      pullRequestFilter: { ignoreCheck: async (check) => check.name === "manual-gate" },
     });
 
     await scheduler.tick();
     expect(handler.handled).toHaveLength(0);
-    expect(seen).toEqual([ciStatus.pr.url]);
 
     ciStatus.context.failedCheckRuns.push({ checkRun: { name: "unit-tests" }, annotations: [] });
     await scheduler.tick();

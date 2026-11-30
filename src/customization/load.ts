@@ -113,7 +113,7 @@ export function validateBearMetalConfig(value: unknown): Readonly<BearMetalConfi
   if (config.maxIterations !== undefined) positiveInteger(config.maxIterations, "config.maxIterations");
   if (config.traceRetentionDays !== undefined) positiveInteger(config.traceRetentionDays, "config.traceRetentionDays");
   if (config.ciDeferralMaxMs !== undefined) positiveInteger(config.ciDeferralMaxMs, "config.ciDeferralMaxMs");
-  if (config.shouldRetryCi !== undefined) callable(config.shouldRetryCi, "config.shouldRetryCi");
+  if ("shouldRetryCi" in config) throw new Error("config.shouldRetryCi was removed: exclude checks with config.pullRequestFilter.ignoreCheck");
   if (config.pullRequestFilter !== undefined) {
     const filter = object(config.pullRequestFilter, "config.pullRequestFilter");
     if (filter.ignoreCheck !== undefined) callable(filter.ignoreCheck, "config.pullRequestFilter.ignoreCheck");
