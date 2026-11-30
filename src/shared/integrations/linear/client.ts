@@ -194,6 +194,17 @@ export class LinearIssueNotFoundError extends Error {
   }
 }
 
+/**
+ * The SDK has no typed not-found code: a missing entity is an "invalid input" error whose raw GraphQL
+ * message names the entity. Matching each raw error (not the joined `error.message`) pins it to Issue.
+ */
+function isMissingIssueError(error: unknown): boolean {
+  if (!(error instanceof InvalidInputLinearError)) return false;
+  const raw = error.raw as { response?: { errors?: Array<{ message?: unknown }> } } | undefined;
+  return (raw?.response?.errors ?? []).some((graphqlError) =>
+    typeof graphqlError.message === "string" && /^entity not found: issue$/i.test(graphqlError.message.trim()));
+}
+
 export class LinearIntegration implements Integration, CommentCapable<string> {
   readonly name = "linear";
   private readonly tokenProvider: TokenProvider;
@@ -253,7 +264,7 @@ export class LinearIntegration implements Integration, CommentCapable<string> {
       try {
         ({ data } = await client.client.rawRequest<GetTicketResponse, { id: string }>(GET_TICKET_QUERY, { id }));
       } catch (error) {
-        if (error instanceof InvalidInputLinearError && error.message.startsWith("Entity not found")) {
+        if (isMissingIssueError(error)) {
           throw new LinearIssueNotFoundError(id, { cause: error });
         }
         throw error;
@@ -262,7 +273,7 @@ export class LinearIntegration implements Integration, CommentCapable<string> {
         throw new Error(`Linear returned no data for issue ${id}`);
       }
       if (!data.issue) {
-        throw new LinearIssueNotFoundError(id);
+        throw new Error(`Linear issue ${id} not found`);
       }
       const issue = data.issue;
       if (!issue.state) {
