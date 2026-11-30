@@ -421,9 +421,8 @@ async function evaluateTicket(
           failedChecks: s.context.failedCheckRuns.map((f) => (f.checkRun as { name?: unknown } | null)?.name ?? null),
           failedStatuses: s.context.failedStatuses.map((f) => (f.status as { context?: unknown } | null)?.context ?? null),
           openComments: s.context.issueComments.map((c) => ({ id: c.id, author: c.author })),
-          openThreads: s.context.unresolvedReviewThreads
-            .filter((t) => s.hasActionableUnresolvedComments && t.comments.length > 0)
-            .map((t) => ({ id: t.id, lastAuthor: t.comments[t.comments.length - 1]!.author })),
+          hasActionableReviewThread: s.hasActionableUnresolvedComments,
+          unresolvedThreads: s.context.unresolvedReviewThreads.map((t) => ({ id: t.id, lastAuthor: t.comments.at(-1)?.author ?? null })),
           ignoredChecks: s.context.ignoredChecks ?? [],
           ignoredComments: (s.context.ignoredComments ?? []).map((c) => ({ id: c.id, author: c.author })),
         })),
