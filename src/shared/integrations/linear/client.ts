@@ -1,4 +1,4 @@
-import { AuthenticationLinearError, type Issue, LinearClient } from "@linear/sdk";
+import { AuthenticationLinearError, InvalidInputLinearError, type Issue, LinearClient } from "@linear/sdk";
 
 import type { CommentCapable, Integration } from "../base.js";
 import type { TokenProvider } from "./token.js";
@@ -186,6 +186,25 @@ const TERMINAL_STATE_TYPES = ["completed", "canceled"];
  */
 const EXCLUDED_STATE_NAMES = ["Merged"];
 
+/** Linear says the issue does not exist (deleted, or never visible to this token), as opposed to a transient failure. */
+export class LinearIssueNotFoundError extends Error {
+  constructor(readonly issueId: string, options?: { cause?: unknown }) {
+    super(`Linear issue ${issueId} not found`, options);
+    this.name = "LinearIssueNotFoundError";
+  }
+}
+
+/**
+ * The SDK has no typed not-found code: a missing entity is an "invalid input" error whose raw GraphQL
+ * message names the entity. Matching each raw error (not the joined `error.message`) pins it to Issue.
+ */
+function isMissingIssueError(error: unknown): boolean {
+  if (!(error instanceof InvalidInputLinearError)) return false;
+  const raw = error.raw as { response?: { errors?: Array<{ message?: unknown }> } } | undefined;
+  return (raw?.response?.errors ?? []).some((graphqlError) =>
+    typeof graphqlError.message === "string" && /^entity not found: issue$/i.test(graphqlError.message.trim()));
+}
+
 export class LinearIntegration implements Integration, CommentCapable<string> {
   readonly name = "linear";
   private readonly tokenProvider: TokenProvider;
@@ -241,7 +260,15 @@ export class LinearIntegration implements Integration, CommentCapable<string> {
 
   async getTicket(id: string): Promise<Ticket> {
     return this.withClient(async (client) => {
-      const { data } = await client.client.rawRequest<GetTicketResponse, { id: string }>(GET_TICKET_QUERY, { id });
+      let data: GetTicketResponse | undefined;
+      try {
+        ({ data } = await client.client.rawRequest<GetTicketResponse, { id: string }>(GET_TICKET_QUERY, { id }));
+      } catch (error) {
+        if (isMissingIssueError(error)) {
+          throw new LinearIssueNotFoundError(id, { cause: error });
+        }
+        throw error;
+      }
       if (!data) {
         throw new Error(`Linear returned no data for issue ${id}`);
       }

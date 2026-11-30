@@ -13,6 +13,7 @@ import type {
 } from "../shared/index.js";
 
 import type { SlackIntegration } from "../shared/index.js";
+import { LinearIssueNotFoundError } from "../shared/integrations/linear/client.js";
 
 import type { DbClient, TaskSlot } from "../db/client.js";
 import type { ApiTaskRecord } from "../task-api/request.js";
@@ -422,6 +423,31 @@ async function evaluateTicket(
   return { remove: false, merged: false, context: { ticket, prs: knownPrs }, dispatch: needsWork, phase: "active", trigger, checksInProgress };
 }
 
+async function releaseMissingTicket(
+  db: DbClient,
+  slot: TaskSlot,
+  ciDeferralStartedAt: Map<string, number>,
+  logger: Logger,
+  err: LinearIssueNotFoundError,
+): Promise<void> {
+  const ticketId = slot.ticketId!;
+  logger.warn({ err, ticketId, taskId: slot.latestTask.id }, "linear issue no longer exists; releasing slot as failed");
+  await db.setSlotStatus(ticketId, "released");
+  await db.setTicketStatus(ticketId, "failed");
+  ciDeferralStartedAt.delete(ticketId);
+  void db.recordEvent({
+    id: randomUUID(),
+    ticketId,
+    runId: null,
+    workerId: null,
+    source: "manager",
+    type: "ticket_abandoned",
+    summary: `released ${ticketId}: its Linear issue no longer exists`,
+    payloadJson: null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
 async function refreshTrackedTickets(
   db: DbClient,
   linear: LinearSource,
@@ -679,6 +705,10 @@ async function refreshTrackedTickets(
         }
       }
     } catch (err) {
+      if (err instanceof LinearIssueNotFoundError) {
+        await releaseMissingTicket(db, snapshot, ciDeferralStartedAt, logger, err);
+        continue;
+      }
       logger.error(
         { err, ticketId: snapshot.ticketId, taskId: snapshot.latestTask.id },
         "tracked slot refresh failed; leaving slot tracked",
