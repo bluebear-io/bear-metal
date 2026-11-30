@@ -157,6 +157,42 @@ describe("dispatch customization boundary", () => {
     expect(commentStore.getCompleted).toHaveBeenCalledOnce();
     expect(state.piInputs[0].context.pullRequests[0]).toBe(pullRequest);
   });
+
+  it("hands the agent only what the pull-request filter keeps and traces what it acted on and ignored", async () => {
+    const comment = (id: string, author: string, body: string) => ({ id, body, author, authorId: null, databaseId: 1, isMinimized: false, createdAt: "c", updatedAt: "u" });
+    const pullRequest = {
+      ...makePullRequestContext([comment("IC_bot", "deploy-bot", "Preview deployed"), comment("IC_human", "reviewer", "Rename this")]),
+      failedCheckRuns: [{ checkRun: { name: "Approval status", app: { slug: "gatekeeper" } }, annotations: [] }],
+    };
+    const config = makeConfig();
+    config.pullRequestFilter = {
+      ignoreCheck: (check) => check.name === "Approval status",
+      ignoreComment: (c) => c.author === "deploy-bot",
+    };
+    const traces: Array<{ kind: string; content: Record<string, unknown> }> = [];
+    const onTraceEvent = (kind: string, content: Record<string, unknown>) => { traces.push({ kind, content }); state.calls.push(`trace:${kind}`); };
+    await dispatch(config, { state: "iteration", prs: [{ owner: "acme", repo: "repo", number: 1 }], integrations: makeIntegrations({ pullRequest }), onTraceEvent });
+
+    const handed = state.piInputs[0].context.pullRequests[0];
+    expect(handed.failedCheckRuns).toEqual([]);
+    expect(handed.issueComments.map((c: { id: string }) => c.id)).toEqual(["IC_human"]);
+    expect(traces.map((t) => t.kind)).toEqual(["pull_request_inputs"]);
+    expect(state.calls.indexOf("trace:pull_request_inputs")).toBeLessThan(state.calls.indexOf("pi"));
+    expect(traces[0]!.content).toEqual({
+      pullRequests: [{
+        pullRequest: "acme/repo#1",
+        failedChecks: [],
+        openReviewThreads: [],
+        openComments: [{ id: "IC_human", author: "reviewer", excerpt: "Rename this" }],
+        ignoredChecks: ["Approval status"],
+        ignoredComments: [{ id: "IC_bot", author: "deploy-bot", excerpt: "Preview deployed" }],
+      }],
+    });
+
+    traces.length = 0;
+    await dispatch(config, { integrations: makeIntegrations(), onTraceEvent });
+    expect(traces).toEqual([]);
+  });
 });
 
 async function dispatch(
@@ -168,6 +204,7 @@ async function dispatch(
     ticketIssueId?: string;
     hasSlackLinkedTicket?: (id: string) => Promise<boolean>;
     api?: import("./dispatch.js").DispatchInput["api"];
+    onTraceEvent?: (kind: string, content: Record<string, unknown>) => void;
   } = {},
 ) {
   const { dispatch } = await import("./dispatch.js");
@@ -183,6 +220,7 @@ async function dispatch(
     ticketIssueId: options.ticketIssueId,
     hasSlackLinkedTicket: options.hasSlackLinkedTicket,
     ...(options.api ? { api: options.api } : {}),
+    onTraceEvent: options.onTraceEvent,
   });
 }
 

@@ -88,6 +88,7 @@ describe("worker contract", () => {
     expect(prompt).toMatch(/`give_up`/);
     expect(prompt).not.toMatch(/respond_to_ticket_reporter/);
     expect(prompt).toMatch(/`update_pull_request`/);
+    expect(buildWorkerPrompt(context, { allowedTools: ["read", "give_up", "push_for_review"] })).not.toMatch(/update_pull_request/);
     expect(prompt).not.toMatch(/ignoredChecks/);
 
     const filtered = buildWorkerPrompt({
