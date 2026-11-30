@@ -63,6 +63,8 @@ function requireOwnerEmail(issue: WorkerInputContext["ticket"]["issue"]): string
   return issue.assignee.email;
 }
 
+const LINEAR_COMMENT_GUIDANCE = "Keep it short and concise: start with a one- or two-sentence TL;DR (the outcome, or the decision you need), then add only what the reader needs to act or verify. No narration of your process, no restating the ticket, no repeated points. Bear Metal starts the comment with a mention of the ticket's assignee; do not mention them again.";
+
 export async function runPiWorker(input: {
   signal?: AbortSignal;
   context: WorkerInputContext;
@@ -158,7 +160,7 @@ export async function runPiWorker(input: {
     label: "Respond to ticket reporter",
     description: "Write a Linear comment explaining the blocker or question, then stop for human input.",
     parameters: Type.Object({
-      text: Type.String({ description: "The exact comment body to post to Linear. Bear Metal starts it with a mention of the ticket's assignee; do not mention them again." }),
+      text: Type.String({ description: "The exact comment body to post to Linear. " + LINEAR_COMMENT_GUIDANCE }),
     }),
     execute: (_toolCallId, params) => handBackToHuman(
       "respond_to_ticket_reporter",
@@ -172,7 +174,7 @@ export async function runPiWorker(input: {
     label: "Give up",
     description: "You failed and cannot continue on this pull request. Posts why on the Linear ticket and hands the ticket back to a human: Bear Metal stops working on it until a human delegates it again. Never use it because nothing needs to change.",
     parameters: Type.Object({
-      text: Type.String({ description: "Why you cannot continue and what a human must do: the exact comment body to post to Linear. Bear Metal starts it with a mention of the ticket's assignee; do not mention them again." }),
+      text: Type.String({ description: "Why you cannot continue and what a human must do: the exact comment body to post to Linear. " + LINEAR_COMMENT_GUIDANCE }),
     }),
     execute: (_toolCallId, params) => handBackToHuman(
       "give_up",
