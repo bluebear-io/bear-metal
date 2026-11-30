@@ -263,6 +263,16 @@ export class GitHubIntegration implements Integration, CommentCapable<PullReques
     return { owner: input.owner, repo: input.repo, number: data.number };
   }
 
+  async updatePullRequest(ref: PullRequestRef, update: { title?: string; body?: string }): Promise<void> {
+    await this.octokit.pulls.update({
+      owner: ref.owner,
+      repo: ref.repo,
+      pull_number: ref.number,
+      ...(update.title !== undefined ? { title: update.title } : {}),
+      ...(update.body !== undefined ? { body: update.body } : {}),
+    });
+  }
+
   async addLabels(ref: PullRequestRef, labels: readonly string[]): Promise<void> {
     const requested = [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
     if (requested.length === 0) return;

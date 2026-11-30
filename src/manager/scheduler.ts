@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import PQueue from "p-queue";
-import { DEFAULT_CI_DEFERRAL_MAX_MS } from "../customization/types.js";
+import { DEFAULT_CI_DEFERRAL_MAX_MS, type PullRequestFilter } from "../customization/types.js";
+import { filterPullRequestContext } from "../customization/pull-request-filter.js";
 
 import type {
   Logger,
@@ -106,7 +107,7 @@ export interface SchedulerDeps {
    * hung / abandoned check run from silently blocking the Slack DM forever. Defaults to 60 min.
    */
   ciDeferralMaxMs?: number;
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>;
+  pullRequestFilter?: PullRequestFilter;
 }
 
 export class Scheduler {
@@ -201,7 +202,7 @@ export class Scheduler {
       this.ciDeferralStartedAt,
       this.deps.ciDeferralMaxMs ?? DEFAULT_CI_DEFERRAL_MAX_MS,
       this.deps.slack,
-      this.deps.shouldRetryCi,
+      this.deps.pullRequestFilter,
     );
     const admitted = await admitNewTickets(
       db,
@@ -302,7 +303,7 @@ async function evaluateTicket(
   github: GitHubSource,
   db: DbClient,
   logger: Logger,
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>,
+  pullRequestFilter?: PullRequestFilter,
 ): Promise<TicketDecision> {
   if (isTerminalLinearTicket(ticket)) {
     logger.debug(
@@ -336,9 +337,17 @@ async function evaluateTicket(
   const statuses = await Promise.all(
     knownPrs.map(async (pr) => {
       const raw = await github.getPullRequestStatus(pr);
+      const context = await filterPullRequestContext(raw.context, pullRequestFilter);
       const completedIds = await db.getCompleted(pr);
-      const unhandled = raw.context.issueComments.filter((c) => !completedIds.has(c.id));
-      return { ...raw, hasActionableIssueComments: unhandled.length > 0 };
+      const unhandled = context.issueComments.filter((c) => !completedIds.has(c.id));
+      return {
+        ...raw,
+        context: { ...context, issueComments: unhandled },
+        testsFailed: pullRequestFilter
+          ? context.failedCheckRuns.length > 0 || context.failedStatuses.length > 0
+          : raw.testsFailed,
+        hasActionableIssueComments: unhandled.length > 0,
+      };
     }),
   );
 
@@ -368,15 +377,7 @@ async function evaluateTicket(
     };
   }
 
-  let testsFailed = false;
-  for (const status of statuses) {
-    const retry = shouldRetryCi ? await shouldRetryCi(status) : status.testsFailed;
-    if (typeof retry !== "boolean") throw new Error("config.shouldRetryCi must return a boolean");
-    if (retry) {
-      testsFailed = true;
-      break;
-    }
-  }
+  const testsFailed = statuses.some((s) => s.testsFailed);
   const checksInProgress = statuses.some((s) => s.checksInProgress);
   const hasActionableUnresolvedComments = statuses.some((s) => s.hasActionableUnresolvedComments);
   const hasActionableIssueComments = statuses.some((s) => s.hasActionableIssueComments);
@@ -409,8 +410,23 @@ async function evaluateTicket(
 
   const needsWork = resuming || testsFailed || hasMergeConflicts || hasActionableUnresolvedComments || hasActionableIssueComments;
   if (needsWork) {
-    logger.debug(
-      { ticket: ticket.identifier, count: statuses.length, resuming, hasMergeConflicts },
+    logger.info(
+      {
+        ticket: ticket.identifier,
+        resuming,
+        testsFailed,
+        hasMergeConflicts,
+        prs: statuses.map((s) => ({
+          number: s.pr.number,
+          failedChecks: s.context.failedCheckRuns.map((f) => (f.checkRun as { name?: unknown } | null)?.name ?? null),
+          failedStatuses: s.context.failedStatuses.map((f) => (f.status as { context?: unknown } | null)?.context ?? null),
+          openComments: s.context.issueComments.map((c) => ({ id: c.id, author: c.author })),
+          hasActionableReviewThread: s.hasActionableUnresolvedComments,
+          unresolvedThreads: s.context.unresolvedReviewThreads.map((t) => ({ id: t.id, lastAuthor: t.comments.at(-1)?.author ?? null })),
+          ignoredChecks: s.context.ignoredChecks ?? [],
+          ignoredComments: (s.context.ignoredComments ?? []).map((c) => ({ id: c.id, author: c.author })),
+        })),
+      },
       "pull requests need work; re-dispatching",
     );
   }
@@ -457,7 +473,7 @@ async function refreshTrackedTickets(
   ciDeferralStartedAt: Map<string, number>,
   ciDeferralMaxMs: number,
   slack?: SlackIntegration,
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>,
+  pullRequestFilter?: PullRequestFilter,
 ): Promise<DispatchItem[]> {
   const toDispatch: DispatchItem[] = [];
   for (const snapshot of await db.listTracked()) {
@@ -516,7 +532,7 @@ async function refreshTrackedTickets(
         continue;
       }
       const knownPrs = knownPrsForSlot(slot);
-      const decision = await evaluateTicket(ticket, knownPrs, slot.slotStatus, agentId, github, db, logger, shouldRetryCi);
+      const decision = await evaluateTicket(ticket, knownPrs, slot.slotStatus, agentId, github, db, logger, pullRequestFilter);
       if (decision.remove) {
         if (decision.terminated) {
           logger.info({ ticket: ticket.identifier, linearStatus: ticket.status.name }, "linear ticket terminal; releasing slot as completed");

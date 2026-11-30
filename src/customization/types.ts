@@ -79,14 +79,35 @@ export interface BearMetalConfig {
   maxIterations?: number;
   /** Maximum time to wait for PR checks before sending a delayed-validation notification. */
   ciDeferralMaxMs?: number;
-  /** Return true when CI failures on this PR warrant another agent iteration. */
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>;
+  /**
+   * Excludes failed checks and PR conversation comments: an excluded item never triggers an iteration and is
+   * left out of the agent's prompt, which lists the excluded check names. Each run's trace records what was excluded.
+   */
+  pullRequestFilter?: PullRequestFilter;
   llmProviders: Partial<{
     anthropic: { getApiKey: SecretGetter };
     openai: { getApiKey: SecretGetter };
     google: { getApiKey: SecretGetter };
   }>;
   customizeTask: (task: Task) => TaskCustomization | Promise<TaskCustomization>;
+}
+
+/** A failed check run (`source` is its app slug) or commit status (`source` is its creator's login). */
+export interface PullRequestCheck {
+  readonly name: string;
+  readonly source: string | null;
+  readonly conclusion: string | null;
+}
+
+/** A PR conversation comment. Review threads are not filtered. */
+export interface PullRequestComment {
+  readonly author: string | null;
+  readonly body: string;
+}
+
+export interface PullRequestFilter {
+  ignoreCheck?: (check: Readonly<PullRequestCheck>) => boolean | Promise<boolean>;
+  ignoreComment?: (comment: Readonly<PullRequestComment>) => boolean | Promise<boolean>;
 }
 
 export interface SlackUser {
@@ -192,7 +213,7 @@ export interface TaskCustomization {
 
 export const AGENT_TOOL_CHOICES = [
   "read", "grep", "find", "ls", "edit", "write", "bash",
-  "commit_changes", "push_for_review", "attach_ticket_evidence",
+  "commit_changes", "push_for_review", "update_pull_request", "attach_ticket_evidence",
   "github_read", "linear_read", "slack_read", "web_get", "github_dispatch", "github_rerun",
 ] as const;
 export type AgentToolChoice = (typeof AGENT_TOOL_CHOICES)[number];

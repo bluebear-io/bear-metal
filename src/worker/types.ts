@@ -74,6 +74,7 @@ export interface WorkerGitHub {
     base: string;
     body: string;
   }): Promise<PullRequestRef>;
+  updatePullRequest(ref: PullRequestRef, update: { title?: string; body?: string }): Promise<void>;
   addLabels?(ref: PullRequestRef, labels: readonly string[]): Promise<void>;
 }
 

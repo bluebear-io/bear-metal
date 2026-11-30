@@ -384,7 +384,7 @@ function makeIntegrations() {
       replyToReviewThread: vi.fn(),
       leaveComment: vi.fn().mockResolvedValue(undefined),
       getDefaultBranch: vi.fn(),
-      createPullRequest: vi.fn(),
+      createPullRequest: vi.fn(), updatePullRequest: vi.fn(),
     },
     linear: {
       getTicketContext: vi.fn(),

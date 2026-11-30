@@ -756,7 +756,7 @@ describe("runPiWorker", () => {
     let prompt = "";
     piMock.runTools.mockImplementationOnce(async (customTools: TestTool[]) => {
       for (const tool of customTools) registeredNames.push(tool.name);
-      await executeTool(customTools, "respond_to_ticket_reporter", { text: "Blocked by the AppSync quota. Need a human to free capacity." });
+      await executeTool(customTools, "give_up", { text: "Blocked by the AppSync quota. Need a human to free capacity." });
     });
 
     const result = await runPiWorker({
@@ -776,11 +776,39 @@ describe("runPiWorker", () => {
     expect(registeredNames).toContain("respond_to_comment_writer");
     expect(registeredNames).toContain("mark_github_message_completed");
     expect(registeredNames).toContain("push_for_review");
-    expect(registeredNames).toContain("respond_to_ticket_reporter");
+    expect(registeredNames).toContain("give_up");
+    expect(registeredNames).not.toContain("respond_to_ticket_reporter");
     expect(linear.commentAndHandBack).toHaveBeenCalledWith("ABC-1", expect.stringContaining("Blocked by the AppSync quota"));
     expect(github.replyToReviewThread).not.toHaveBeenCalled();
     expect(result).toMatchObject({ status: "pending", prs: [{ owner: "acme", repo: "widgets", number: 7 }] });
-    expect(prompt).toContain("respond_to_ticket_reporter");
+    expect(prompt).toContain("give_up");
+  });
+
+  it("updates the description of the iteration's pull request without handing the ticket back", async () => {
+    const { runPiWorker } = await import("./pi.js");
+    const linear = makeLinear();
+    const github = makeGithub();
+    piMock.runTools.mockImplementationOnce(async (customTools: TestTool[]) => {
+      await expect(executeTool(customTools, "update_pull_request", { repository: "acme/other", body: "x" })).rejects.toThrow(/No pull request/);
+      await expect(executeTool(customTools, "update_pull_request", { repository: "acme/widgets" })).rejects.toThrow(/title or a body/);
+      await executeTool(customTools, "update_pull_request", { repository: "acme/widgets", body: "Corrected description." });
+    });
+
+    const result = await runPiWorker({
+      context: makeContext({
+        state: "iteration",
+        prs: [{ owner: "acme", repo: "widgets", number: 7 }],
+        pullRequests: [{ ...makePullRequestContext(), unresolvedReviewThreads: [], issueComments: [] }],
+      }),
+      github,
+      linear,
+      gitEnv: {}, maxWorkerTimeMs: 7_200_000, maxWorkerTokens: 20_000_000, llmProvider: "anthropic", llmApiKey: "test-key", llmModel: "claude-opus-4-7", llmModelArn: null,
+    });
+
+    expect(github.updatePullRequest).toHaveBeenCalledTimes(1);
+    expect(github.updatePullRequest).toHaveBeenCalledWith({ owner: "acme", repo: "widgets", number: 7 }, { title: undefined, body: "Corrected description." });
+    expect(linear.commentAndHandBack).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "done" });
   });
 
   it("moves the Linear ticket to In Review after writing code", async () => {
@@ -1204,7 +1232,7 @@ function makeGithub() {
     replyToReviewThread: vi.fn(),
     leaveComment: vi.fn().mockResolvedValue(undefined),
     getDefaultBranch: vi.fn(),
-    createPullRequest: vi.fn(),
+    createPullRequest: vi.fn(), updatePullRequest: vi.fn(),
     addLabels: vi.fn(),
   };
 }

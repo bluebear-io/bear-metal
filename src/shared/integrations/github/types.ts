@@ -162,6 +162,10 @@ export interface PullRequestContext {
   issueComments: IssueComment[];
   /** Issue comments already handled in prior sessions — kept for agent context, not for action. */
   completedIssueComments: IssueComment[];
+  /** Names of failed checks `config.pullRequestFilter` excluded; set once the filter ran. */
+  ignoredChecks?: string[];
+  /** PR conversation comments `config.pullRequestFilter` excluded; set once the filter ran. */
+  ignoredComments?: { id: string; author: string | null; excerpt: string }[];
   /**
    * GitHub's `mergeable` result for the PR head against its base. `true` means clean, `false`
    * means conflicting, `null` means GitHub hasn't finished computing it yet (next poll will

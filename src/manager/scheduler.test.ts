@@ -15,6 +15,8 @@ import {
 import { SqlDbClient, type DbClient, type DispatchTaskInput } from "../db/client.js";
 import { Scheduler, type GitHubSource, type LinearSource, type TicketHandler } from "./scheduler.js";
 import { makeTicket } from "./test-helpers.js";
+import type { PullRequestFilter } from "../customization/types.js";
+import type { IssueComment } from "../shared/integrations/github/types.js";
 import { LinearIssueNotFoundError } from "../shared/integrations/linear/client.js";
 import type { SlackIntegration } from "../shared/index.js";
 
@@ -35,6 +37,10 @@ function openPr(number = 7, overrides: Partial<PullRequest> = {}): PullRequest {
     url: `https://github.com/acme/widgets/pull/${number}`,
     ...overrides,
   };
+}
+
+function issueComment(id: string, author: string, body: string): IssueComment {
+  return { id, databaseId: 1, body, author, authorId: null, isMinimized: false, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" };
 }
 
 function prRef(number = 7): PullRequestRef {
@@ -196,7 +202,7 @@ function buildScheduler(deps: {
   maxIterations?: number;
   slack?: SlackIntegration;
   ciDeferralMaxMs?: number;
-  shouldRetryCi?: (status: Readonly<PullRequestStatus>) => boolean | Promise<boolean>;
+  pullRequestFilter?: PullRequestFilter;
 }): Scheduler {
   return new Scheduler({
     logger,
@@ -211,7 +217,7 @@ function buildScheduler(deps: {
     maxIterations: deps.maxIterations ?? 50,
     slack: deps.slack,
     ciDeferralMaxMs: deps.ciDeferralMaxMs,
-    shouldRetryCi: deps.shouldRetryCi,
+    pullRequestFilter: deps.pullRequestFilter,
   });
 }
 
@@ -631,25 +637,44 @@ describe("Scheduler.tick", () => {
     expect(handler.handled.at(-1)?.prs[0]?.number).toBe(7);
   });
 
-  it("lets a CI policy ignore a non-actionable check without suppressing other failures", async () => {
+  it("does not iterate on failed checks and PR comments the pull-request filter excludes, but still does on the rest", async () => {
+    const db = await makeDb();
+    await seedCompletedTask(db, { state: "new", ticketId: "A", prs: [] }, { status: "done", prs: [prRef(7)] });
+    const prStatus = status(openPr(7), true, false, false, false, true);
+    prStatus.context.failedCheckRuns.push({ checkRun: { name: "Approval status", app: { slug: "gatekeeper" } }, annotations: [] });
+    prStatus.context.issueComments.push(issueComment("IC_bot", "deploy-bot", "Preview deployed"));
+    const handler = new RecordingHandler(db);
+    const scheduler = buildScheduler({
+      linear: new FakeLinear([], { A: makeTicket("a") }), github: new FakeGitHub({ status: prStatus }), db, handler, concurrency: 1,
+      pullRequestFilter: {
+        ignoreCheck: (check) => check.name === "Approval status" && check.source === "gatekeeper",
+        ignoreComment: (comment) => comment.author === "deploy-bot",
+      },
+    });
+
+    await scheduler.tick();
+    expect(handler.handled).toHaveLength(0);
+
+    prStatus.context.issueComments.push(issueComment("IC_human", "reviewer", "Please rename this"));
+    await scheduler.tick();
+    await scheduler.stop();
+    expect(handler.triggers).toEqual(["delegated_back"]);
+  });
+
+  it("lets the pull-request filter ignore a non-actionable check without suppressing other failures", async () => {
     const db = await makeDb();
     await seedCompletedTask(db, { state: "new", ticketId: "A", prs: [] }, { status: "done", prs: [prRef(7)] });
     const ciStatus = status(openPr(7), true);
     ciStatus.context.failedCheckRuns.push({ checkRun: { name: "manual-gate" }, annotations: [] });
     const github = new FakeGitHub({ status: ciStatus });
     const handler = new RecordingHandler(db);
-    const seen: string[] = [];
     const scheduler = buildScheduler({
       linear: new FakeLinear([], { A: makeTicket("a") }), github, db, handler, concurrency: 1,
-      shouldRetryCi: async (result) => {
-        seen.push(result.pr.url);
-        return result.context.failedStatuses.length > 0 || result.context.failedCheckRuns.some(({ checkRun }) => (checkRun as { name: string }).name !== "manual-gate");
-      },
+      pullRequestFilter: { ignoreCheck: async (check) => check.name === "manual-gate" },
     });
 
     await scheduler.tick();
     expect(handler.handled).toHaveLength(0);
-    expect(seen).toEqual([ciStatus.pr.url]);
 
     ciStatus.context.failedCheckRuns.push({ checkRun: { name: "unit-tests" }, annotations: [] });
     await scheduler.tick();

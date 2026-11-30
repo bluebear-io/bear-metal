@@ -38,6 +38,7 @@ import { redactTraceText, traceText } from "./trace.js";
 // Tools that end or hand back a task; a role's tool list never removes them, or the task could not finish.
 const HAND_BACK_TOOLS: ReadonlySet<string> = new Set([
   "respond_to_ticket_reporter",
+  "give_up",
   "agree_with_github_message",
   "disagree_with_github_message",
   "respond_to_comment_writer",
@@ -135,6 +136,23 @@ export async function runPiWorker(input: {
     }
   };
 
+  const handBackToHuman = async (toolName: string, text: string, footer: string) => {
+    input.signal?.throwIfAborted();
+    if (decision?.status === "pending") {
+      return {
+        content: [{ type: "text" as const, text: `Already pending — duplicate ${toolName} call was ignored. No comment was posted.` }],
+        details: {},
+      };
+    }
+    logger.debug({ ticketId: input.context.ticketId, textLength: text.length }, `pi tool: ${toolName}`);
+    await input.linear.commentAndHandBack(input.context.ticketId, text + footer);
+    setDecision({ status: "pending", prs: mergePrs(input.context.prs, collectedPrs) });
+    return {
+      content: [{ type: "text" as const, text: "Posted Linear comment, relinquished delegation, and marked dispatch pending." }],
+      details: {},
+    };
+  };
+
   const respondToTicketReporter = defineTool({
     name: "respond_to_ticket_reporter",
     label: "Respond to ticket reporter",
@@ -142,21 +160,47 @@ export async function runPiWorker(input: {
     parameters: Type.Object({
       text: Type.String({ description: "The exact comment body to post to Linear." }),
     }),
+    execute: (_toolCallId, params) => handBackToHuman(
+      "respond_to_ticket_reporter",
+      params.text,
+      "\n\n---\n\n🐻 **Waiting for your input.**\nTo get me back on this:\n1. Add a clarifying comment here or update the ticket description with the missing information\n2. Assign or delegate this ticket back to bear-metal — I'll pick it up automatically from there",
+    ),
+  });
+
+  const giveUp = defineTool({
+    name: "give_up",
+    label: "Give up",
+    description: "You failed and cannot continue on this pull request. Posts why on the Linear ticket and hands the ticket back to a human: Bear Metal stops working on it until a human delegates it again. Never use it because nothing needs to change.",
+    parameters: Type.Object({
+      text: Type.String({ description: "Why you cannot continue and what a human must do: the exact comment body to post to Linear." }),
+    }),
+    execute: (_toolCallId, params) => handBackToHuman(
+      "give_up",
+      params.text,
+      "\n\n---\n\n🐻 **Bear Metal gave up on this pull request.**\nTo get me back on this, fix what is described above, then assign or delegate this ticket back to bear-metal.",
+    ),
+  });
+
+  const updatePullRequest = defineTool({
+    name: "update_pull_request",
+    label: "Update pull request",
+    description: "Replace the title and/or description of a pull request in this task, for example when its description no longer matches the code.",
+    parameters: Type.Object({
+      repository: Type.String({ description: "The pull request's repository as owner/name, from the task context." }),
+      title: Type.Optional(Type.String({ description: "The new title. Omit to keep the current one." })),
+      body: Type.Optional(Type.String({ description: "The complete new description. It replaces the current one. Omit to keep the current one." })),
+    }),
     execute: async (_toolCallId, params) => {
       input.signal?.throwIfAborted();
-      if (decision?.status === "pending") {
-        return {
-          content: [{ type: "text", text: "Already pending — duplicate respond_to_ticket_reporter call was ignored. No comment was posted." }],
-          details: {},
-        };
-      }
-      logger.debug({ ticketId: input.context.ticketId, textLength: params.text.length }, "pi tool: respond_to_ticket_reporter");
-      const footer = "\n\n---\n\n🐻 **Waiting for your input.**\nTo get me back on this:\n1. Add a clarifying comment here or update the ticket description with the missing information\n2. Assign or delegate this ticket back to bear-metal — I'll pick it up automatically from there";
-      await input.linear.commentAndHandBack(input.context.ticketId, params.text + footer);
-      setDecision({ status: "pending", prs: mergePrs(input.context.prs, collectedPrs) });
+      if (params.title === undefined && params.body === undefined) throw new Error("update_pull_request needs a title or a body");
+      if (params.title !== undefined && !params.title.trim()) throw new Error("update_pull_request title must not be empty");
+      const pr = mergePrs(input.context.prs, collectedPrs).find((p) => `${p.owner}/${p.repo}` === params.repository);
+      if (!pr) throw new Error(`No pull request in this task for ${params.repository}`);
+      logger.debug({ pr }, "pi tool: update_pull_request");
+      await input.github.updatePullRequest(pr, { title: params.title, body: params.body });
       return {
-        content: [{ type: "text", text: "Posted Linear comment, relinquished delegation, and marked dispatch pending." }],
-        details: {},
+        content: [{ type: "text", text: `Updated pull request ${pr.owner}/${pr.repo}#${pr.number}.` }],
+        details: { pr },
       };
     },
   });
@@ -353,7 +397,7 @@ export async function runPiWorker(input: {
   const isNew = input.context.state === "new";
   const stateCustomTools = isNew
     ? [respondToTicketReporter, pushForReview, attachTicketEvidence]
-    : [respondToTicketReporter, agreeWithGithubMessage, disagreeWithGithubMessage, respondToCommentWriter, markGithubMessageCompleted, pushForReview, attachTicketEvidence];
+    : [giveUp, agreeWithGithubMessage, disagreeWithGithubMessage, respondToCommentWriter, markGithubMessageCompleted, pushForReview, updatePullRequest, attachTicketEvidence];
   const agentTools = input.agentToolGateway
     ? createAgentGatewayTools(input.agentToolGateway, {
         taskId: input.context.ticketId,

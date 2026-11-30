@@ -95,10 +95,13 @@ describe("configuration validation", () => {
     expect(validateBearMetalConfig({ ...valid(), traceRetentionDays: 30 }).traceRetentionDays).toBe(30);
     expect(() => validateBearMetalConfig({ ...valid(), traceRetentionDays: 0 })).toThrow("config.traceRetentionDays");
   });
-  it("accepts only a callable CI retry policy", () => {
-    const shouldRetryCi = vi.fn(() => false);
-    expect(validateBearMetalConfig({ ...valid(), shouldRetryCi }).shouldRetryCi).toBe(shouldRetryCi);
-    expect(() => validateBearMetalConfig({ ...valid(), shouldRetryCi: true })).toThrow("config.shouldRetryCi");
+  it("rejects the removed CI retry policy so a deployment cannot silently lose its check exclusions", () => {
+    expect(() => validateBearMetalConfig({ ...valid(), shouldRetryCi: vi.fn(() => false) })).toThrow("config.pullRequestFilter.ignoreCheck");
+  });
+  it("accepts only callable pull-request filter hooks", () => {
+    const ignoreCheck = vi.fn(() => false);
+    expect(validateBearMetalConfig({ ...valid(), pullRequestFilter: { ignoreCheck } }).pullRequestFilter?.ignoreCheck).toBe(ignoreCheck);
+    expect(() => validateBearMetalConfig({ ...valid(), pullRequestFilter: { ignoreComment: true } })).toThrow("config.pullRequestFilter.ignoreComment");
   });
 
   it("validates the optional anonymous web transport configuration", () => {

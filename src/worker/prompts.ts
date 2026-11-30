@@ -27,7 +27,15 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
         "Calling one of those two tools is the only valid way to finish.",
       ]
     : [
-        "If you cannot proceed and need human input, call `respond_to_ticket_reporter` with the blocker or question. This posts to Linear, removes Bear Metal delegation, and pauses work until a human re-delegates the ticket.",
+        "Your job is to bring each pull request to green: fix its failed checks, resolve conflicts with its base, and handle its open comments.",
+        ...(context.pullRequests.some((pr) => (pr.ignoredChecks?.length ?? 0) > 0)
+          ? ["Checks listed in a pull request's `ignoredChecks` are excluded from your status checks. Do not try to fix them, wait for them, or report them; do not account for their results."]
+          : []),
+        ...(!opts?.allowedTools || opts.allowedTools.includes("update_pull_request")
+          ? ["When the pull request's title or description no longer matches its code, correct it with `update_pull_request`."]
+          : []),
+        "When nothing else needs to change, handle each open comment and finish.",
+        "Call `give_up` only when you failed and cannot continue. It posts to Linear, removes Bear Metal's delegation, and stops all work until a human re-delegates the ticket.",
         "",
         "For every open comment in `openComments`, you MUST choose exactly one action:",
         "- `agree_with_github_message` — if you agree and have fixed the code.",
@@ -37,7 +45,7 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
         "",
         "Every entry in `openComments` must be handled — leaving one unhandled causes a re-dispatch loop.",
         "If you made ANY code changes, you must call `push_for_review` before exiting.",
-        "Do NOT output a text response to signal completion. The only valid way to finish is calling the above tools for each open comment, plus `push_for_review` if you wrote code, OR calling `respond_to_ticket_reporter` if you cannot proceed and need human input.",
+        "Do NOT output a text response to signal completion. The only valid way to finish is calling the above tools for each open comment, plus `push_for_review` if you wrote code, OR calling `give_up` if you failed and cannot continue.",
       ];
 
   const taskInstructions = isNew
@@ -53,11 +61,11 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
         "2. If any PR context has `mergeable: false`, the head branch conflicts with its base. Rebase / merge the base branch into the PR head, resolve the conflicts.",
         "3. For each failed check: read the code and logs, find the root cause, fix it.",
         ...(opts?.hasGithubRerun
-          ? ["   When the root cause is a transient failure the PR's changes cannot cause (a runner timeout or shutdown, a GitHub or network error), re-run it with `github_rerun` instead of asking a human. When the run cannot be re-run again, report the repeated failure through `respond_to_ticket_reporter`."]
+          ? ["   When the root cause is a transient failure the PR's changes cannot cause (a runner timeout or shutdown, a GitHub or network error), re-run it with `github_rerun` instead of asking a human. When the run cannot be re-run again, report the repeated failure through `give_up`."]
           : []),
         "4. For each open comment: read the context and respond using the tools above.",
         "5. Call `push_for_review` once all code changes are done.",
-        "   OR call `respond_to_ticket_reporter` if you are blocked and need human input.",
+        "   OR call `give_up` if you failed and cannot continue.",
       ];
 
   const customSystemPromptSection = opts?.customSystemPrompt
@@ -73,7 +81,9 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
           ? ["You have no shell: create the task branch and commit with `commit_changes`."]
           : []),
         ...(!allowed.includes("push_for_review")
-          ? ["You cannot push or open a pull request: finish by calling `respond_to_ticket_reporter` with your result."]
+          ? [isNew
+            ? "You cannot push or open a pull request: finish by calling `respond_to_ticket_reporter` with your result."
+            : "You cannot push to the pull request: finish by handling each open comment, or call `give_up` if you cannot continue."]
           : []),
         "",
       ]
@@ -107,7 +117,7 @@ export function buildWorkerPrompt(context: WorkerInputContext, opts?: WorkerProm
       : "- Use the Linear and GitHub context below as the sole source of truth.",
     opts?.hasSlackRead
       ? "- When the ticket names a source Slack thread, read it with `slack_read` before planning or asking anything. Take context, decisions and answers, including research results, from it, and ask only questions the thread does not answer."
-      : "- You cannot read Slack. If the ticket tells you to read a Slack thread, do not attempt it; when the ticket alone leaves a requirement unclear, ask via `respond_to_ticket_reporter` and say the thread was unreadable.",
+      : `- You cannot read Slack. If the ticket tells you to read a Slack thread, do not attempt it; when the ticket alone leaves a requirement unclear, ${isNew ? "ask via `respond_to_ticket_reporter`" : "call `give_up`"} and say the thread was unreadable.`,
     "- Do not invent missing requirements.",
     "- Do not work around failures to operate. If you cannot perform the task, stop and give up instead of looping forever on failing bash calls.",
     "- Do not shell out to discover state (branch existence, PR status, ticket state). All of it is already in the context JSON below — read it there.",
@@ -132,7 +142,7 @@ function toPiContext({ request: _request, ...context }: WorkerInputContext) {
 }
 
 function toPiPullRequestContext(pr: PullRequestContext) {
-  const { unresolvedReviewThreads, reviewThreads, issueComments, completedIssueComments, ...rest } = pr;
+  const { unresolvedReviewThreads, reviewThreads, issueComments, completedIssueComments, ignoredComments: _ignoredComments, ...rest } = pr;
   return {
     ...rest,
     openComments: [
