@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   rawRequestFn: vi.fn(),
   fileUploadFn: vi.fn(),
   createAttachmentFn: vi.fn(),
+  createCommentFn: vi.fn(),
+  viewerId: "agent-1",
   AuthErr: class AuthenticationLinearError extends Error {},
   InvalidInputErr: class InvalidInputLinearError extends Error {},
 }));
@@ -58,6 +60,12 @@ vi.mock("@linear/sdk", () => {
     }
     createAttachment(input: Record<string, unknown>) {
       return h.createAttachmentFn(this.accessToken, input);
+    }
+    createComment(input: Record<string, unknown>) {
+      return h.createCommentFn(this.accessToken, input);
+    }
+    get viewer() {
+      return Promise.resolve({ id: h.viewerId });
     }
   }
   return { LinearClient, AuthenticationLinearError: h.AuthErr, InvalidInputLinearError: h.InvalidInputErr };
@@ -139,6 +147,7 @@ beforeEach(() => {
   h.rawRequestFn.mockReset();
   h.fileUploadFn.mockReset();
   h.createAttachmentFn.mockReset();
+  h.createCommentFn.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -480,6 +489,31 @@ describe("LinearIntegration token handling", () => {
     await expect(linear.getUserEmail("u1")).rejects.toThrow("boom");
     expect(provider.invalidate).not.toHaveBeenCalled();
     expect(h.userFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LinearIntegration.leaveComment", () => {
+  const aviv = { id: "user-aviv", url: "https://linear.app/org/profiles/aviv" };
+  const lior = { id: "user-lior", url: "https://linear.app/org/profiles/lior" };
+  const agent = { id: "agent-1", url: "https://linear.app/org/profiles/bear-metal" };
+
+  async function postedBody(people: { assignee: typeof aviv | null; creator: typeof aviv | null }): Promise<unknown> {
+    h.rawRequestFn.mockResolvedValue({ data: { issue: people } });
+    h.createCommentFn.mockResolvedValue({ success: true });
+    await new LinearIntegration({ tokenProvider: fakeProvider() }).leaveComment("DEN-1", "Need input.");
+    return h.createCommentFn.mock.calls[0]?.[1];
+  }
+
+  it("mentions the assignee so they are notified", async () => {
+    expect(await postedBody({ assignee: aviv, creator: lior })).toEqual({ issueId: "DEN-1", body: `${aviv.url} Need input.` });
+  });
+
+  it("mentions the creator when the ticket is unassigned", async () => {
+    expect(await postedBody({ assignee: null, creator: lior })).toEqual({ issueId: "DEN-1", body: `${lior.url} Need input.` });
+  });
+
+  it("never mentions Bear Metal itself", async () => {
+    expect(await postedBody({ assignee: null, creator: agent })).toEqual({ issueId: "DEN-1", body: "Need input." });
   });
 });
 
