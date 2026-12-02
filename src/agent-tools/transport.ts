@@ -274,6 +274,8 @@ function redactMessage(message: string): string {
 }
 
 function redactString(value: string): string {
+  // Only real URLs: `new URL` also accepts any "word: text" (as the scheme "word:"), which would skip redactMessage.
+  if (!/^https?:\/\//i.test(value)) return redactMessage(value);
   try {
     const url = new URL(value);
     for (const key of url.searchParams.keys()) {

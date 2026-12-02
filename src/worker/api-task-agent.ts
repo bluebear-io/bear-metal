@@ -163,10 +163,13 @@ export async function runApiTaskAgent(input: {
           for (const block of event.message.content) {
             if (block.type === "text" && block.text) traceWriter.record("assistant_text", { text: redactTraceText(block.text) });
           }
-          const { stopReason, rawStopReason, errorMessage } = event.message;
+          const { stopReason } = event.message;
           if (stopReason) {
-            lastStop = [rawStopReason ?? stopReason, errorMessage].filter(Boolean).join(": ");
-            traceWriter.record("turn_end", { stopReason, rawStopReason: rawStopReason ?? null, errorMessage: errorMessage ?? null });
+            // The task API returns the error to its caller, and a provider message can echo the prompt: redact and bound it.
+            const raw = event.message.rawStopReason ? redactTraceText(event.message.rawStopReason).slice(0, 100) : null;
+            const message = event.message.errorMessage ? redactTraceText(event.message.errorMessage).slice(0, 500) : null;
+            lastStop = [raw ?? stopReason, message].filter(Boolean).join(": ");
+            traceWriter.record("turn_end", { stopReason, rawStopReason: raw, errorMessage: message });
           }
         }
         try {

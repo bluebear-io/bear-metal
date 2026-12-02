@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { SqlDbClient } from "../db/client.js";
-import { AgentTraceWriter } from "./trace.js";
+import { AgentTraceWriter, redactTraceText } from "./trace.js";
 
 describe("agent trace writer", () => {
+  it("redacts text that starts like a URL scheme, and keeps redacting real URLs", () => {
+    expect(redactTraceText("Authorization: Bearer secret-token")).not.toContain("secret-token");
+    expect(redactTraceText("https://example.com/f?X-Amz-Signature=signed&safe=yes")).not.toContain("signed");
+  });
+
+
   it("keeps complete long assistant output in ordered bounded parts and redacts credentials", async () => {
     const db = new SqlDbClient("sqlite::memory:", 5);
     await db.initSchema();

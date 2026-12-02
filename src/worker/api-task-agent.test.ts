@@ -219,6 +219,15 @@ describe("API task agent", () => {
     expect(outcome).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: refusal: The model declined)" });
   });
 
+  it("redacts and bounds the provider message it names", async () => {
+    const task = await createTask();
+    sessionFactory.mockImplementation(fakeSession(async ({ turnEnd }) => { turnEnd({ stopReason: "error", errorMessage: `Authorization: Bearer secret-token ${"x".repeat(1_000)}` }); }));
+    const outcome = await run(task);
+    expect(outcome.error).not.toContain("secret-token");
+    expect(outcome.error).toContain("[REDACTED]");
+    expect(outcome.error!.length).toBeLessThan(600);
+  });
+
   it("stops itself at the token budget and reports budget", async () => {
     const task = await createTask({ maxTokens: 100 });
     sessionFactory.mockImplementation(fakeSession(async ({ turnEnd, aborted }) => {
