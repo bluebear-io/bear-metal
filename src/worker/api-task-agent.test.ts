@@ -39,7 +39,7 @@ type Listener = (event: unknown) => void;
 type Tool = { name: string; execute: (id: string, params: unknown, ...rest: unknown[]) => Promise<unknown> };
 
 /** A session whose prompt runs `script` with the registered tools and a way to emit turn ends. */
-function fakeSession(script: (ctx: { tools: Tool[]; cwd: string; turnEnd: () => void; aborted: Promise<void> }) => Promise<void>, tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }) {
+function fakeSession(script: (ctx: { tools: Tool[]; cwd: string; turnEnd: (stop?: Record<string, string>) => void; aborted: Promise<void> }) => Promise<void>, tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }) {
   return async (options: { customTools: Tool[]; cwd: string; ownerEmail?: string }) => {
     const listeners: Listener[] = [];
     let abort!: () => void;
@@ -51,7 +51,7 @@ function fakeSession(script: (ctx: { tools: Tool[]; cwd: string; turnEnd: () => 
         prompt: async () => script({
           tools: options.customTools,
           cwd: options.cwd,
-          turnEnd: () => listeners.forEach((listener) => listener({ type: "turn_end", message: { role: "assistant", content: [] } })),
+          turnEnd: (stop = {}) => listeners.forEach((listener) => listener({ type: "turn_end", message: { role: "assistant", content: [], ...stop } })),
           aborted,
         }),
         abort: async () => abort(),
@@ -210,6 +210,13 @@ describe("API task agent", () => {
     const outcome = await run(task);
     expect(String(rejection)).toContain("does not match the result schema");
     expect(outcome).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result" });
+  });
+
+  it("names the model's last stop reason when the agent ends without submitting", async () => {
+    const task = await createTask();
+    sessionFactory.mockImplementation(fakeSession(async ({ turnEnd }) => { turnEnd({ stopReason: "error", rawStopReason: "refusal", errorMessage: "The model declined" }); }));
+    const outcome = await run(task);
+    expect(outcome).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: refusal: The model declined)" });
   });
 
   it("stops itself at the token budget and reports budget", async () => {

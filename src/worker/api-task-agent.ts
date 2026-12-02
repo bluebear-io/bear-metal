@@ -88,6 +88,8 @@ export async function runApiTaskAgent(input: {
   let usage: ApiTaskUsage | null = null;
   let stopReason: StopReason | null = null;
   let error: string | null = null;
+  // Why the model ended its last turn; without it, a turn that ends with no text and no tool call cannot be told apart from a refusal or a provider error.
+  let lastStop: string | undefined;
   let netrcDir: string | undefined;
   const stopController = new AbortController();
   const stop = (reason: StopReason) => {
@@ -161,6 +163,11 @@ export async function runApiTaskAgent(input: {
           for (const block of event.message.content) {
             if (block.type === "text" && block.text) traceWriter.record("assistant_text", { text: redactTraceText(block.text) });
           }
+          const { stopReason, rawStopReason, errorMessage } = event.message;
+          if (stopReason) {
+            lastStop = [rawStopReason ?? stopReason, errorMessage].filter(Boolean).join(": ");
+            traceWriter.record("turn_end", { stopReason, rawStopReason: rawStopReason ?? null, errorMessage: errorMessage ?? null });
+          }
         }
         try {
           if (freshTokens(session.getSessionStats().tokens) >= maxTokens) stop("budget");
@@ -218,7 +225,7 @@ export async function runApiTaskAgent(input: {
   if (stopReason === "budget") return { status: "budget", result, error: `Token budget of ${maxTokens} reached` };
   if (stopReason === "canceled") return { status: "failed", result, error: "Canceled through the task API" };
   if (error) return { status: "failed", result, error };
-  if (!submitted) return { status: "failed", result, error: "The agent ended without calling submit_result" };
+  if (!submitted) return { status: "failed", result, error: `The agent ended without calling submit_result${lastStop ? ` (last stop: ${lastStop})` : ""}` };
   return { status: "succeeded", result, error: null };
 
   function submitResultTool(): ToolDefinition {
