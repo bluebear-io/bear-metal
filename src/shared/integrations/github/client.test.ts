@@ -195,3 +195,52 @@ describe("isHumanTakeover — numeric ID matching (BotIdentity)", () => {
     expect(isHumanTakeover([botCommit("a"), humanCommit("b"), botCommit("c")], bot)).toBe(true);
   });
 });
+
+describe("getPullRequestStatus failed checks", () => {
+  type FakeRun = { id: number; name: string; status: string; conclusion: string | null; app: { id: number } };
+
+  function statusFor(runs: FakeRun[]) {
+    const github = new GitHubIntegration({ appId: 1, installationId: 2, privateKey: "key" });
+    const internals = github as unknown as Record<string, unknown>;
+    internals.octokit = {
+      pulls: {
+        get: async () => ({ data: { number: 7, head: { sha: "head" }, mergeable: true } }),
+        listCommits: async () => ({ data: [] }),
+      },
+      checks: {
+        listForRef: async () => ({ data: { check_runs: runs } }),
+        listAnnotations: async () => ({ data: [] }),
+      },
+    };
+    internals.getPullRequest = async () => ({});
+    internals.getFailedStatuses = async () => [];
+    internals.getReviewThreads = async () => [];
+    internals.getActionableIssueComments = async () => [];
+    internals.cachedBotIdentity = { login: "bear-metal[bot]", id: null, numericId: 1, userNumericId: 2 };
+    return github.getPullRequestStatus({ owner: "acme", repo: "repo", number: 7 });
+  }
+
+  const failedNames = (status: Awaited<ReturnType<typeof statusFor>>) =>
+    status.context.failedCheckRuns.map((f) => (f.checkRun as { name: string }).name);
+
+  it("ignores a cancelled or failed run superseded by a newer successful run of the same check", async () => {
+    const status = await statusFor([
+      { id: 12, name: "test", status: "completed", conclusion: "success", app: { id: 15368 } },
+      { id: 10, name: "test", status: "completed", conclusion: "cancelled", app: { id: 15368 } },
+      { id: 11, name: "lint", status: "completed", conclusion: "failure", app: { id: 15368 } },
+      { id: 13, name: "lint", status: "completed", conclusion: "success", app: { id: 15368 } },
+    ]);
+    expect(status.testsFailed).toBe(false);
+    expect(failedNames(status)).toEqual([]);
+  });
+
+  it("reports a check whose latest run failed", async () => {
+    const status = await statusFor([
+      { id: 10, name: "test", status: "completed", conclusion: "success", app: { id: 15368 } },
+      { id: 12, name: "test", status: "completed", conclusion: "failure", app: { id: 15368 } },
+      { id: 11, name: "test", status: "completed", conclusion: "success", app: { id: 99 } },
+    ]);
+    expect(status.testsFailed).toBe(true);
+    expect(failedNames(status)).toEqual(["test"]);
+  });
+});
