@@ -167,12 +167,13 @@ export class GitHubIntegration implements Integration, CommentCapable<PullReques
     });
     const headSha = pullRequest.head.sha;
 
-    const [checkRuns, failedStatuses, reviewThreads, issueComments] = await Promise.all([
+    const [allCheckRuns, failedStatuses, reviewThreads, issueComments] = await Promise.all([
       this.listCheckRunsForRefRaw(ref.owner, ref.repo, headSha),
       this.getFailedStatuses(ref, headSha),
       this.getReviewThreads(ref),
       this.getActionableIssueComments(ref),
     ]);
+    const checkRuns = latestCheckRuns(allCheckRuns);
 
     const failedCheckRuns = await Promise.all(
       checkRuns.filter(isFailedCheckRun).map(async (checkRun) => ({
@@ -535,6 +536,24 @@ function toCheckRun(run: OctokitCheckRun): CheckRun {
  */
 export function computeChecksInProgress(runs: Array<{ status: string }>): boolean {
   return runs.some((run) => run.status !== "completed");
+}
+
+/**
+ * Keeps only the newest run of each check (same app and name). A commit keeps the runs of every
+ * check suite that ran on it, so a cancelled or failed run from a superseded workflow run stays
+ * listed next to the newer run that replaced it. Check run ids increase monotonically, so the
+ * highest id is the newest run.
+ */
+function latestCheckRuns(runs: OctokitCheckRun[]): OctokitCheckRun[] {
+  const latest = new Map<string, OctokitCheckRun>();
+  for (const run of runs) {
+    const key = JSON.stringify([run.app?.id ?? null, run.name]);
+    const current = latest.get(key);
+    if (!current || run.id > current.id) {
+      latest.set(key, run);
+    }
+  }
+  return [...latest.values()];
 }
 
 function isFailedCheckRun(checkRun: OctokitCheckRun): boolean {
