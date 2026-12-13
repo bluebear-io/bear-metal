@@ -14,7 +14,6 @@ import { createPiSessionRuntime, disposePiSessionRuntime } from "./pi-runtime.js
 import { AgentTraceWriter, redactTraceText, traceJson } from "./trace.js";
 import { untilStopped } from "./until-stopped.js";
 import { createWorkspaceGuardedTools } from "./workspace-guard.js";
-import { excludedBuiltinTools } from "./pi-builtin-tools.js";
 
 const logger = createLogger({
   level: process.env.LOG_LEVEL ?? "info",
@@ -108,7 +107,6 @@ export async function runSlackAgent(input: {
       cwd: agentWorkdir,
       modelRuntime,
       model,
-      excludeTools: excludedBuiltinTools(customTools.map((tool) => tool.name)),
       customTools,
       ownerEmail,
     });

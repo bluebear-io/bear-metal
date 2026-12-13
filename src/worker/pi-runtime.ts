@@ -9,6 +9,7 @@ import {
   getAgentDir,
   type ModelRuntime,
   SessionManager,
+  SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { untilStopped } from "./until-stopped.js";
 
@@ -25,7 +26,6 @@ export async function createPiSessionRuntime(options: {
   cwd: string;
   modelRuntime: ModelRuntime;
   model: NonNullable<CreateAgentSessionFromServicesOptions["model"]>;
-  excludeTools: string[];
   customTools: NonNullable<CreateAgentSessionFromServicesOptions["customTools"]>;
   ownerEmail?: string | null;
   extensions?: readonly ExtensionFactory[];
@@ -35,6 +35,7 @@ export async function createPiSessionRuntime(options: {
       cwd,
       agentDir,
       modelRuntime: options.modelRuntime,
+      settingsManager: SettingsManager.inMemory({ defaultTools: [] }),
       resourceLoaderOptions: { extensionFactories: [...(options.extensions ?? [])] },
     });
     return {
@@ -43,7 +44,6 @@ export async function createPiSessionRuntime(options: {
         sessionManager,
         sessionStartEvent,
         model: options.model,
-        excludeTools: options.excludeTools,
         customTools: options.customTools,
       })),
       services,
