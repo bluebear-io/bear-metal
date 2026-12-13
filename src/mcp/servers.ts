@@ -38,7 +38,7 @@ export function createMcpServersExtension(servers: readonly McpServerRuntime[]):
   });
 }
 
-function toAuthProvider(tokens: TokenProvider): AuthProvider {
+export function toAuthProvider(tokens: TokenProvider): AuthProvider {
   return {
     token: () => tokens.getToken(),
     onUnauthorized: async () => tokens.invalidate(),
