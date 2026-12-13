@@ -36,6 +36,7 @@ import { redactCredentials, redactSensitiveText } from "../agent-tools/transport
 import { redactTraceText, traceText } from "./trace.js";
 import { createMcpServersExtension, type McpServerRuntime } from "../mcp/servers.js";
 import { mcpServersGrantedBy } from "../mcp/grants.js";
+import { excludedBuiltinTools } from "./pi-builtin-tools.js";
 
 // Tools that end or hand back a task; a role's tool list never removes them, or the task could not finish.
 const HAND_BACK_TOOLS: ReadonlySet<string> = new Set([
@@ -450,7 +451,7 @@ export async function runPiWorker(input: {
     cwd: workspaceRoot,
     modelRuntime,
     model,
-    tools: toolNames,
+    excludeTools: excludedBuiltinTools(toolNames),
     customTools,
     ownerEmail,
     extensions: mcpGranted.length > 0 ? [createMcpServersExtension(mcpGranted)] : [],

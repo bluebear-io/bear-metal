@@ -120,8 +120,8 @@ describe("Slack agent review deferral", () => {
         expect(bash).toBeDefined();
         const result = await bash.execute("shell-call", { command: "printf research-shell-ready" });
         expect(result.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: "text", text: expect.stringContaining("research-shell-ready") })]));
-        expect(options.tools).not.toContain("write");
-        expect(options.tools).not.toContain("edit");
+        expect(options.excludeTools).toEqual(expect.arrayContaining(["write", "edit"]));
+        expect(options.excludeTools).not.toContain("bash");
       },
       bindExtensions: async () => {},
       getSessionStats: () => ({ tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } }),

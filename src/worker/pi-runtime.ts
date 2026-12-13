@@ -25,7 +25,7 @@ export async function createPiSessionRuntime(options: {
   cwd: string;
   modelRuntime: ModelRuntime;
   model: NonNullable<CreateAgentSessionFromServicesOptions["model"]>;
-  tools: string[];
+  excludeTools: string[];
   customTools: NonNullable<CreateAgentSessionFromServicesOptions["customTools"]>;
   ownerEmail?: string | null;
   extensions?: readonly ExtensionFactory[];
@@ -43,7 +43,7 @@ export async function createPiSessionRuntime(options: {
         sessionManager,
         sessionStartEvent,
         model: options.model,
-        tools: options.tools,
+        excludeTools: options.excludeTools,
         customTools: options.customTools,
       })),
       services,

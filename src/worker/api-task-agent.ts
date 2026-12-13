@@ -21,6 +21,7 @@ import { createMcpServersExtension, type McpServerRuntime } from "../mcp/servers
 import { mcpServersGrantedBy } from "../mcp/grants.js";
 import type { WorkerGitHub } from "./types.js";
 import { untilStopped } from "./until-stopped.js";
+import { excludedBuiltinTools } from "./pi-builtin-tools.js";
 import { createWorkspaceGuardedTools } from "./workspace-guard.js";
 
 const logger = createLogger({
@@ -146,7 +147,7 @@ export async function runApiTaskAgent(input: {
     const mcpGranted = mcpServersGrantedBy(input.mcpServers ?? [], customization.tools);
     const runtime = await createPiSessionRuntime({
       cwd: workspaceRoot, modelRuntime, model: resolveSessionModel(modelRuntime, llm),
-      tools: customTools.map((tool) => tool.name), customTools, ownerEmail: request.owner,
+      excludeTools: excludedBuiltinTools(customTools.map((tool) => tool.name)), customTools, ownerEmail: request.owner,
       extensions: mcpGranted.length > 0 ? [createMcpServersExtension(mcpGranted)] : [],
     });
     const session = runtime.session;
