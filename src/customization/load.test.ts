@@ -122,6 +122,8 @@ describe("configuration validation", () => {
     expect(validateTaskCustomization(customization(["read", "commit_changes", "push_for_review"])).tools).toEqual(["read", "commit_changes", "push_for_review"]);
     expect(validateTaskCustomization(customization([])).tools).toEqual([]);
     expect(() => validateTaskCustomization(customization(["read", "rm_rf"]))).toThrow("customizeTask result.tools: unknown tool rm_rf");
+    expect(validateTaskCustomization(customization(["read", "mcp.bluebear"])).tools).toEqual(["read", "mcp.bluebear"]);
+    expect(() => validateTaskCustomization(customization(["mcp.bad name"]))).toThrow("customizeTask result.tools: unknown tool mcp.bad name");
     expect(() => validateTaskCustomization(customization("read"))).toThrow("customizeTask result.tools must be an array");
     for (const tool of ["edit", "write", "commit_changes"]) {
       expect(() => validateTaskCustomization(customization(["read", tool]))).toThrow(`customizeTask result.tools: ${tool} needs push_for_review, or the workspace is deleted with the changes`);
