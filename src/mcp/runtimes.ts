@@ -4,6 +4,8 @@ import type { McpServerRuntime } from "./servers.js";
 
 // Same character set Pi uses for server names, so a name maps to one tool namespace.
 const SERVER_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
+// Generic OAuth client-credentials tokens last about an hour; the Linear default (24h) would re-mint on every call.
+export const MCP_TOKEN_REFRESH_WINDOW_MS = 60_000;
 
 type TokenLogger = ConstructorParameters<typeof AppTokenProvider>[0]["logger"];
 
@@ -23,6 +25,7 @@ export async function createMcpServerRuntimes(
           clientSecret,
           scopes: spec.auth.scopes,
           tokenEndpoint: spec.auth.tokenEndpoint,
+          refreshWindowMs: MCP_TOKEN_REFRESH_WINDOW_MS,
           logger,
         }),
       };
