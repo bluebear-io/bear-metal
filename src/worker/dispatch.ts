@@ -18,6 +18,7 @@ import type {
   WorkerInputContext,
   WorkerIntegrations,
 } from "./types.js";
+import type { McpServerRuntime } from "../mcp/servers.js";
 
 export type { DispatchResult, DispatchState, PullRequestRef };
 
@@ -37,6 +38,7 @@ export interface DispatchInput {
   prs: PullRequestRef[];
   integrations: WorkerIntegrations;
   agentToolGateway?: AgentToolGatewayLike;
+  mcpServers?: readonly McpServerRuntime[];
   config: BearMetalConfig;
   iteration: number;
   /** Set when the task API delegated the ticket: the profile every run uses, and the request for its first run. */
@@ -184,7 +186,7 @@ export async function dispatch(input: DispatchInput): Promise<DispatchResult> {
   const gitEnv = workspaceGitEnv(cloneScript.netrcDir, botIdentity);
 
     const result = await runPiWorker({
-      context, github, linear, commentStore, gitEnv, agentToolGateway: input.agentToolGateway,
+      context, github, linear, commentStore, gitEnv, agentToolGateway: input.agentToolGateway, mcpServers: input.mcpServers,
       signal: input.signal,
       runId: input.runId,
       systemPrompt: customization.additionalSystemPrompt,

@@ -5,9 +5,11 @@ import {
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   createAgentSessionServices,
+  type ExtensionFactory,
   getAgentDir,
   type ModelRuntime,
   SessionManager,
+  SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { untilStopped } from "./until-stopped.js";
 
@@ -24,19 +26,24 @@ export async function createPiSessionRuntime(options: {
   cwd: string;
   modelRuntime: ModelRuntime;
   model: NonNullable<CreateAgentSessionFromServicesOptions["model"]>;
-  tools: string[];
   customTools: NonNullable<CreateAgentSessionFromServicesOptions["customTools"]>;
   ownerEmail?: string | null;
+  extensions?: readonly ExtensionFactory[];
 }): Promise<AgentSessionRuntime> {
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
-    const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: options.modelRuntime });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir,
+      modelRuntime: options.modelRuntime,
+      settingsManager: SettingsManager.inMemory({ defaultTools: [] }),
+      resourceLoaderOptions: { extensionFactories: [...(options.extensions ?? [])] },
+    });
     return {
       ...(await createAgentSessionFromServices({
         services,
         sessionManager,
         sessionStartEvent,
         model: options.model,
-        tools: options.tools,
         customTools: options.customTools,
       })),
       services,

@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import { SqlDbClient } from "../db/client.js";
 import { AgentToolGateway } from "../agent-tools/gateway.js";
+import { createMcpServerRuntimes } from "../mcp/runtimes.js";
 import { createAgentToolHandlers } from "../agent-tools/handlers.js";
 import { loadBearMetalConfig, resolveSecret } from "../customization/load.js";
 import { DEFAULT_CI_DEFERRAL_MAX_MS, DEFAULT_DATABASE_URL, DEFAULT_MAX_ITERATIONS } from "../customization/types.js";
@@ -104,6 +105,10 @@ const agentToolHandlers = createAgentToolHandlers({
 const agentToolGateway = Object.keys(agentToolHandlers).length > 0
   ? new AgentToolGateway({ handlers: agentToolHandlers, logger })
   : undefined;
+const mcpServers = await createMcpServerRuntimes(
+  customizationConfig.mcpServers,
+  createLogger({ level: runtimeConfig.logLevel, name: "mcp-token", pretty: runtimeConfig.logPretty }),
+);
 const slackToken = customizationConfig.slack
   ? await resolveSecret(customizationConfig.slack.getBotToken, "config.slack.getBotToken result")
   : undefined;
@@ -196,6 +201,7 @@ if (!runtimeConfig.apiOnly && customizationConfig.taskApi) {
     github,
     tickets,
     gateway: agentToolGateway,
+    mcpServers,
     logger,
     concurrency: runtimeConfig.apiTaskConcurrency,
     pollIntervalMs: runtimeConfig.pollIntervalMs,
@@ -247,6 +253,7 @@ if (runtimeConfig.apiOnly) {
     db,
     integrations: { github, linear, slack, commentStore: db },
     agentToolGateway,
+    mcpServers,
     concurrency: runtimeConfig.workerConcurrency,
     pollIntervalMs: runtimeConfig.pollIntervalMs,
     heartbeatIntervalMs: runtimeConfig.taskHeartbeatIntervalMs,

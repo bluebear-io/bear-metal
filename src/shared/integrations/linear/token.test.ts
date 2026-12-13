@@ -166,3 +166,27 @@ describe("AppTokenProvider", () => {
     await expect(provider.getToken()).rejects.toThrow(/500/);
   });
 });
+
+describe("AppTokenProvider with a short refresh window", () => {
+  it("reuses a one-hour token across sequential calls", async () => {
+    let now = 0;
+    let mints = 0;
+    const fetchFn = (async () => {
+      mints += 1;
+      return new Response(JSON.stringify({ access_token: `token-${mints}`, expires_in: 3600 }), { status: 200 });
+    }) as typeof fetch;
+    const provider = new AppTokenProvider({
+      clientId: "client",
+      clientSecret: "secret",
+      scopes: "mcp:read",
+      fetchFn,
+      now: () => now,
+      refreshWindowMs: 60_000,
+    });
+
+    expect(await provider.getToken()).toBe("token-1");
+    now += 10 * 60_000;
+    expect(await provider.getToken()).toBe("token-1");
+    expect(mints).toBe(1);
+  });
+});

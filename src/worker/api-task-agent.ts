@@ -17,6 +17,8 @@ import { createAgentGatewayTools } from "./pi.js";
 import { createPiSessionRuntime, disposePiSessionRuntime } from "./pi-runtime.js";
 import { freshTokens } from "./token-budget.js";
 import { AgentTraceWriter, redactTraceText, traceJson } from "./trace.js";
+import { createMcpServersExtension, type McpServerRuntime } from "../mcp/servers.js";
+import { mcpServersGrantedBy } from "../mcp/grants.js";
 import type { WorkerGitHub } from "./types.js";
 import { untilStopped } from "./until-stopped.js";
 import { createWorkspaceGuardedTools } from "./workspace-guard.js";
@@ -77,6 +79,7 @@ export async function runApiTaskAgent(input: {
   db: DbClient;
   github: WorkerGitHub;
   gateway?: AgentToolGatewayLike;
+  mcpServers?: readonly McpServerRuntime[];
   canceled: () => Promise<boolean>;
   cancelPollMs?: number;
 }): Promise<ApiTaskOutcome> {
@@ -140,9 +143,11 @@ export async function runApiTaskAgent(input: {
     const modelRuntime = await ModelRuntime.create();
     if (llm.apiKey) await modelRuntime.setRuntimeApiKey(llm.provider, llm.apiKey);
     else if (llm.provider !== "amazon-bedrock") throw new Error(`Missing API key for LLM provider "${llm.provider}"`);
+    const mcpGranted = mcpServersGrantedBy(input.mcpServers ?? [], customization.tools);
     const runtime = await createPiSessionRuntime({
       cwd: workspaceRoot, modelRuntime, model: resolveSessionModel(modelRuntime, llm),
-      tools: customTools.map((tool) => tool.name), customTools, ownerEmail: request.owner,
+      customTools, ownerEmail: request.owner,
+      extensions: mcpGranted.length > 0 ? [createMcpServersExtension(mcpGranted)] : [],
     });
     const session = runtime.session;
     const pendingArgs = new Map<string, unknown>();

@@ -17,6 +17,7 @@ export interface WorkerProcessDeps extends WorkerIntegrations {
   logger?: Logger;
   config: BearMetalConfig;
   agentToolGateway?: AgentToolGatewayLike;
+  mcpServers?: readonly McpServerRuntime[];
 }
 
 export function createWorkerProcess(deps: WorkerProcessDeps): (ctx: TicketContext) => Promise<WorkerResponse> {
@@ -36,6 +37,7 @@ export function createWorkerProcess(deps: WorkerProcessDeps): (ctx: TicketContex
       prs,
       integrations: deps,
       agentToolGateway: deps.agentToolGateway,
+      mcpServers: deps.mcpServers,
       config: deps.config,
       iteration: 1,
     });
@@ -43,3 +45,4 @@ export function createWorkerProcess(deps: WorkerProcessDeps): (ctx: TicketContex
   };
 }
 import { randomUUID } from "node:crypto";
+import type { McpServerRuntime } from "../mcp/servers.js";

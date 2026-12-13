@@ -5,6 +5,7 @@ import type { ApiTaskOutcome, DbClient, TicketRun } from "../db/client.js";
 import type { ApiTaskRecord, ApiTaskResult } from "../task-api/request.js";
 import type { Logger } from "../shared/logger.js";
 import type { WorkerGitHub } from "../worker/types.js";
+import type { McpServerRuntime } from "../mcp/servers.js";
 import { runApiTaskAgent } from "../worker/api-task-agent.js";
 import { freshTokens } from "../worker/token-budget.js";
 
@@ -63,6 +64,7 @@ export class ApiTaskWorker {
     /** Absent when the Linear scheduler is off; coding tasks are then refused. */
     tickets?: TicketHandBack;
     gateway?: AgentToolGatewayLike;
+    mcpServers?: readonly McpServerRuntime[];
     logger: Logger;
     concurrency: number;
     pollIntervalMs: number;
@@ -130,6 +132,7 @@ export class ApiTaskWorker {
       db: this.input.db,
       github: this.input.github,
       gateway: this.input.gateway,
+      mcpServers: this.input.mcpServers,
       canceled: async () => (await this.input.db.getApiTask(task.id))?.status !== "running",
     }).catch((err: unknown) => ({ status: "failed" as const, result: null, error: err instanceof Error ? err.message : String(err) }));
     const recorded = await this.input.db.finishApiTask(task.id, outcome);

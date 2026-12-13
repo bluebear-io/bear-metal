@@ -107,7 +107,6 @@ export async function runSlackAgent(input: {
       cwd: agentWorkdir,
       modelRuntime,
       model,
-      tools: customTools.map((tool) => tool.name),
       customTools,
       ownerEmail,
     });
