@@ -70,6 +70,11 @@ export interface BearMetalConfig {
   database?: {
     getUrl: SecretGetter;
   };
+  /**
+   * MCP servers Bear Metal connects to over HTTP. A role reaches one by listing `mcp.<name>` in its tool
+   * ceiling; a server no role grants is never connected.
+   */
+  mcpServers?: Readonly<Record<string, McpServerSpec>>;
   /** Enables the `/task-api` endpoints, which run tasks without a Linear ticket. */
   taskApi?: {
     /** HMAC-SHA256 key callers sign each request's method, path and body with (see README "Task API"). */
@@ -216,7 +221,22 @@ export const AGENT_TOOL_CHOICES = [
   "commit_changes", "push_for_review", "update_pull_request", "attach_ticket_evidence",
   "github_read", "linear_read", "slack_read", "web_get", "github_dispatch", "github_rerun",
 ] as const;
-export type AgentToolChoice = (typeof AGENT_TOOL_CHOICES)[number];
+/** `mcp.<server>` grants every tool of one configured MCP server. */
+export type AgentToolChoice = (typeof AGENT_TOOL_CHOICES)[number] | `mcp.${string}`;
+
+/**
+ * An HTTP MCP server authenticated with an OAuth client-credentials grant. The token endpoint and
+ * scopes come from the identity provider that issued the client.
+ */
+export interface McpServerSpec {
+  url: string;
+  auth: {
+    tokenEndpoint: string;
+    clientId: string;
+    scopes: string;
+    getClientSecret: SecretGetter;
+  };
+}
 
 export interface ResolvedLlm {
   provider: LlmProvider;

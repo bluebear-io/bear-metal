@@ -9,6 +9,7 @@ import { dispatch, type DispatchInput, type DispatchResult } from "./dispatch.js
 import type { WorkerIntegrations } from "./types.js";
 import { generateWorkerName } from "./worker-name.js";
 import { AgentTraceWriter } from "./trace.js";
+import type { McpServerRuntime } from "../mcp/servers.js";
 
 export type DispatchRunner = (input: DispatchInput) => Promise<DispatchResult>;
 
@@ -17,6 +18,7 @@ export interface TaskWorkerDeps {
   db: DbClient;
   integrations: WorkerIntegrations;
   agentToolGateway?: AgentToolGatewayLike;
+  mcpServers?: readonly McpServerRuntime[];
   concurrency: number;
   pollIntervalMs: number;
   workerId?: string;
@@ -34,6 +36,7 @@ export class TaskWorker {
   private readonly db: DbClient;
   private readonly integrations: WorkerIntegrations;
   private readonly agentToolGateway?: AgentToolGatewayLike;
+  private readonly mcpServers?: readonly McpServerRuntime[];
   private readonly queue: PQueue;
   private readonly concurrency: number;
   private readonly pollIntervalMs: number;
@@ -50,6 +53,7 @@ export class TaskWorker {
     this.db = deps.db;
     this.integrations = deps.integrations;
     this.agentToolGateway = deps.agentToolGateway;
+    this.mcpServers = deps.mcpServers;
     this.concurrency = deps.concurrency;
     this.pollIntervalMs = deps.pollIntervalMs;
     this.config = deps.config;
@@ -178,6 +182,7 @@ export class TaskWorker {
         hasSlackLinkedTicket: (issueId) => this.db.hasSlackLinkedTicket(issueId),
         integrations: this.integrations,
         agentToolGateway: this.agentToolGateway,
+        mcpServers: this.mcpServers,
         config: this.config,
         iteration: task.iterationNumber,
         onTraceEvent: (kind, content) => traceWriter.record(kind, content),

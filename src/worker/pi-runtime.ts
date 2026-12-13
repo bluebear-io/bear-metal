@@ -5,6 +5,7 @@ import {
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   createAgentSessionServices,
+  type ExtensionFactory,
   getAgentDir,
   type ModelRuntime,
   SessionManager,
@@ -27,9 +28,15 @@ export async function createPiSessionRuntime(options: {
   tools: string[];
   customTools: NonNullable<CreateAgentSessionFromServicesOptions["customTools"]>;
   ownerEmail?: string | null;
+  extensions?: readonly ExtensionFactory[];
 }): Promise<AgentSessionRuntime> {
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
-    const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: options.modelRuntime });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir,
+      modelRuntime: options.modelRuntime,
+      resourceLoaderOptions: { extensionFactories: [...(options.extensions ?? [])] },
+    });
     return {
       ...(await createAgentSessionFromServices({
         services,

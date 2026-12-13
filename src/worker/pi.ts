@@ -34,6 +34,8 @@ import { GITHUB_RERUN_TARGETS } from "../agent-tools/github-rerun.js";
 import { SLACK_READ_OPERATIONS } from "../agent-tools/slack-read.js";
 import { redactCredentials, redactSensitiveText } from "../agent-tools/transport.js";
 import { redactTraceText, traceText } from "./trace.js";
+import { createMcpServersExtension, type McpServerRuntime } from "../mcp/servers.js";
+import { mcpServersGrantedBy } from "../mcp/grants.js";
 
 // Tools that end or hand back a task; a role's tool list never removes them, or the task could not finish.
 const HAND_BACK_TOOLS: ReadonlySet<string> = new Set([
@@ -72,6 +74,7 @@ export async function runPiWorker(input: {
   linear: WorkerLinear;
   commentStore?: WorkerCommentStore;
   agentToolGateway?: AgentToolGatewayLike;
+  mcpServers?: readonly McpServerRuntime[];
   runId?: string;
   gitEnv: NodeJS.ProcessEnv;
   systemPrompt?: string | null;
@@ -442,6 +445,7 @@ export async function runPiWorker(input: {
   const pendingArgs = new Map<string, { args: unknown; thought: string | null; startedAt: number }>();
   let currentThought: string | null = null;
   let toolCallSequence = 0;
+  const mcpGranted = mcpServersGrantedBy(input.mcpServers ?? [], input.allowedTools);
   const runtime = await createPiSessionRuntime({
     cwd: workspaceRoot,
     modelRuntime,
@@ -449,6 +453,7 @@ export async function runPiWorker(input: {
     tools: toolNames,
     customTools,
     ownerEmail,
+    extensions: mcpGranted.length > 0 ? [createMcpServersExtension(mcpGranted)] : [],
   });
   const session = runtime.session;
   const unsubscribe = session.subscribe((event) => {
