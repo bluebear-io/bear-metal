@@ -1,7 +1,9 @@
 import { AGENT_TOOL_CHOICES, type AgentToolChoice } from "./types.js";
 
+const MCP_TOOL_CHOICE = /^mcp\.[A-Za-z][A-Za-z0-9_-]{0,62}$/;
+
 export function isAgentToolChoice(name: string): name is AgentToolChoice {
-  return (AGENT_TOOL_CHOICES as readonly string[]).includes(name);
+  return (AGENT_TOOL_CHOICES as readonly string[]).includes(name) || MCP_TOOL_CHOICE.test(name);
 }
 
 /**
