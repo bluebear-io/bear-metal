@@ -21,7 +21,7 @@
     "@linear/sdk": "97.1.0",
     "@octokit/auth-app": "8.2.0",
     "@octokit/rest": "22.0.1",
-    "better-sqlite3": "12.11.1",
+    "better-sqlite3": "13.2.0",
     "dotenv": "17.4.2",
     "express": "5.3.0",
     "graphql": "16.14.2",
