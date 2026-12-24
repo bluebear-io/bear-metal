@@ -29,7 +29,7 @@ describe("Pi model compatibility", () => {
       .toThrow('No model found for provider "amazon-bedrock" / model "not-a-model"');
   });
 
-  it("creates a real 5.5 session using the supplied runtime credentials and tool allowlist", async () => {
+  it.each(["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"])("creates a %s session with supplied credentials and tools", async (id) => {
     const directory = await mkdtemp(join(tmpdir(), "bear-metal-pi-model-test-"));
     try {
       const runtime = await ModelRuntime.create({
@@ -40,7 +40,7 @@ describe("Pi model compatibility", () => {
       });
       await runtime.setRuntimeApiKey("anthropic", "regression-test-key");
       expect(await runtime.getAuth("anthropic")).toMatchObject({ auth: { apiKey: "regression-test-key" } });
-      const model = runtime.getModel("anthropic", "claude-opus-5-5");
+      const model = resolveSessionModel(runtime, { provider: "anthropic", model: id, modelArn: null });
       expect(model).toBeDefined();
       const { session } = await createAgentSession({
         cwd: directory,
@@ -51,7 +51,7 @@ describe("Pi model compatibility", () => {
         tools: ["read"],
       });
       try {
-        expect(session.model).toMatchObject({ provider: "anthropic", id: "claude-opus-5-5" });
+        expect(session.model).toMatchObject({ provider: "anthropic", id });
         expect(session.modelRuntime).toBe(runtime);
         expect(session.getActiveToolNames()).toEqual(["read"]);
       } finally {

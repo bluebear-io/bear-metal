@@ -315,7 +315,7 @@ Coding agents can also call `attach_ticket_evidence` to upload a screenshot or v
 
 Create a key in the [Anthropic Console](https://console.anthropic.com), register `llmProviders.anthropic.getApiKey`, and select `{ provider: "anthropic", model: "..." }` from `customizeTask`.
 
-For Claude Opus 5.5, select `{ provider: "anthropic", model: "claude-opus-5-5" }`.
+For example, select `{ provider: "anthropic", model: "claude-sonnet-5-6" }`. The worker also supports `claude-opus-5-6` and `claude-opus-5-5`.
 
 ### OpenAI
 
