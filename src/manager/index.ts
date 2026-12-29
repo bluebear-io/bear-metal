@@ -24,6 +24,7 @@ import { ManagerTicketHandler } from "./ticket-handler.js";
 import { createSlackEventsRouter } from "./slack-events.js";
 import { SlackThreadApi } from "./slack-thread-api.js";
 import { createReactionIntake } from "./slack-reaction-intake.js";
+import { escapeBrief, reviewText } from "./review.js";
 import { SlackCoordinator } from "./slack-coordinator.js";
 import { SlackResearchWorker } from "./slack-research.js";
 import { createTaskApiRouter, IneligibleRecipient } from "./task-api.js";
@@ -161,17 +162,16 @@ if (!runtimeConfig.apiOnly && slack && slackToken && customizationConfig.slack?.
         (authorizeSlackUser && !await authorizeSlackUser(member, workspaceId))) throw new IneligibleRecipient("Ineligible review recipient");
     return member.id;
   };
-  reviews = {
+  const reviewConfig = customizationConfig.slack.reviews;
+  if (reviewConfig) reviews = {
     verifyRecipient: reviewUser,
     async open(issue, user, brief, url) {
-      const escaped = brief.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-      const sent = await slack.openReview(user, `<${url}|${issue}> · Should I implement this proposal? Reply here to discuss, postpone or decline.
-
-${escaped}`);
+      const text = reviewConfig.opening({ issueLink: `<${url}|${issue}>`, brief: escapeBrief(brief) });
+      const sent = await slack.openReview(user, reviewText(text));
       return { ...sent, workspaceId, user };
     },
     async remind(review) {
-      await slack.postThreadMessage(review.channelId, review.threadTs, `Should I implement the current proposal for ${review.issue}, or would you like to discuss it?`);
+      await slack.postThreadMessage(review.channelId, review.threadTs, reviewText(reviewConfig.reminder({ issue: review.issue })));
     },
   };
   const reactionTrigger = customizationConfig.slack.reactionTrigger;

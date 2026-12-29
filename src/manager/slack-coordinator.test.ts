@@ -53,7 +53,20 @@ function makeCoordinator(input: {
     botUserId: "UBOT",
     linear: { findUserIdByEmail: async () => "linear-user-1", ...input.linear } as LinearIntegration,
     github: { getInstallationToken: async () => "token" } as ConstructorParameters<typeof SlackCoordinator>[0]["github"],
-    config: {} as ConstructorParameters<typeof SlackCoordinator>[0]["config"],
+    config: {
+      linear: { clientId: "test", getClientSecret: () => "secret" },
+      github: { appId: 1, installationId: 2, getPrivateKey: () => "key" },
+      llmProviders: {},
+      customizeTask: () => { throw new Error("Unexpected task"); },
+      slack: {
+        notificationChannel: "C1", getBotToken: () => "token",
+        reviews: {
+          context: "Use the project review policy",
+          opening: () => "Proposal", reminder: () => "Reminder",
+          response: ({ decision }) => `Project decision: ${decision}`,
+        },
+      },
+    },
     logger: input.logger ?? createLogger({ name: "test", level: "silent" }),
     pollIntervalMs: 60_000, wakeResearch: input.wakeResearch ?? (() => {}), runAgent: input.runAgent,
   });
@@ -2071,17 +2084,20 @@ describe("Slack coordinator", () => {
 
 it("keeps backlog decisions bound to the DM owner and proposal", async () => {
   const db = await makeDb();
-  const { api } = makeApi([{ ts: "100.1", user: "U1", text: "go ahead" }]);
+  const { api, replies } = makeApi([{ ts: "100.1", user: "U1", text: "go ahead" }]);
   try {
     await db.saveReview({ ...key, id: "review", user: "U1", owner: "linear-user-1", issue: "A-1", brief: "Fix pagination" });
     await db.recordSlackMessage(key, "100.1");
-    const coordinator = makeCoordinator({ db, api, runAgent: async ({ tools }) => {
+    const coordinator = makeCoordinator({ db, api, runAgent: async ({ tools, prompt }) => {
+      expect(prompt).toContain("Use the project review policy");
+      expect(prompt).toContain("Fix pagination");
       if (tools.some(tool => tool.name === "create_ticket")) throw new Error("Backlog thread can delegate directly");
       await tools.find(tool => tool.name === "review_decision")!.execute("decision", {
         sourceTs: "100.1", decision: "approve",
       }, undefined, undefined, {} as never);
     } });
     await coordinator.wake(key);
+    expect(replies).toContain("Project decision: approve");
     expect(await db.reviewById("review")).toMatchObject({ sourceTs: "100.1", decision: "approve", brief: "Fix pagination" });
     await db.recordSlackEdit(key, "100.2", "100.1", "U1", "Wait");
     expect(await db.reviewById("review")).toMatchObject({ decision: "pending" });

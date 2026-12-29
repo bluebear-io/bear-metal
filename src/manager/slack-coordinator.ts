@@ -229,15 +229,21 @@ export class SlackCoordinator {
             text: this.taskAcknowledgmentText(task, task.type === "coding" ? task.request.slice(0, 100) : undefined) });
         }
         let tools = this.createTools(key, batch, undefined, decisions, sourceUsers, undefined, (reply) => replies.push(reply), (sourceTs) => { unsubscribeTs = sourceTs; }, requiredResponses);
+        let prompt: string;
         if (review) {
+          const config = this.input.config.slack?.reviews;
+          if (!config) throw new Error("Slack review customization is required for review threads");
+          prompt = reviewPrompt(config.context, review, payload);
           tools = tools.filter(tool => ["start_research", "get_thread_task", "get_message_revision"].includes(tool.name));
-          tools.push(reviewTool(review, latestBatchTs, sources.has(latestBatchTs), async (next, text) => {
+          tools.push(reviewTool(config, review, latestBatchTs, sources.has(latestBatchTs), async (next, text) => {
             const saved = await this.input.db.queueSlackCoordinationReply(key, { sourceTs: latestBatchTs, requestIndex: 1, text, direct: true });
             if (saved.text !== text) throw new Error("Conflicting decision for this reply");
             await this.input.db.saveReview(next);
             replies.push(saved);
             for (const ts of batch) decisions.add(ts);
           }));
+        } else {
+          prompt = messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message"));
         }
         const task: Task = {
           type: "coordinator",
@@ -257,7 +263,7 @@ export class SlackCoordinator {
           gateway: this.input.gateway,
           getGithubToken: () => this.input.github.getInstallationToken(),
           tools,
-          prompt: review ? reviewPrompt(review, payload) : messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message")),
+          prompt,
           stopRequested: () => unsubscribeTs !== undefined,
           output: () => ({ replies: unsubscribeTs ? [] : replies.map((reply) => reply.text), decision: unsubscribeTs ? "Unsubscribed from this thread." : "Requests processed." }),
           validateOutcome: async () => assertDecisions(),

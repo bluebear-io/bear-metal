@@ -40,6 +40,11 @@ export function validateBearMetalConfig(value: unknown): Readonly<BearMetalConfi
     callable(slack.getBotToken, "config.slack.getBotToken");
     if (slack.getSigningSecret !== undefined) callable(slack.getSigningSecret, "config.slack.getSigningSecret");
     if (slack.authorizeUser !== undefined) callable(slack.authorizeUser, "config.slack.authorizeUser");
+    if (slack.reviews !== undefined) {
+      const reviews = object(slack.reviews, "config.slack.reviews");
+      nonEmptyString(reviews.context, "config.slack.reviews.context");
+      for (const name of ["opening", "reminder", "response"]) callable(reviews[name], `config.slack.reviews.${name}`);
+    }
     if (slack.reactionTrigger !== undefined) {
       const trigger = object(slack.reactionTrigger, "config.slack.reactionTrigger");
       if (!/^[a-z0-9_+'-]+$/.test(nonEmptyString(trigger.emoji, "config.slack.reactionTrigger.emoji"))) {
