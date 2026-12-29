@@ -1,3 +1,4 @@
+import { rateLimit } from "express-rate-limit";
 import { createHash } from "node:crypto";
 import { Router, raw, type Request, type Response, type NextFunction } from "express";
 import { ApiTaskConflictError, type DbClient } from "../db/client.js";
@@ -72,7 +73,16 @@ export function createTaskApiRouter(input: {
     return res.json(review);
   });
 
-  router.post("/reviews", async (req, res) => {
+  // Both routes use the same signing credential and spend the same Slack and Linear quotas.
+  const reviewWrites = rateLimit({
+    windowMs: 60_000,
+    limit: 60,
+    keyGenerator: () => "signed-review-writes",
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+  });
+
+  router.post("/reviews", reviewWrites, async (req, res) => {
     if (!input.reviews) return res.sendStatus(503);
     const { id, issue, owner, brief, url } = req.body;
     if (![id, issue, owner, brief, url].every(v => typeof v === "string" && v.trim()) ||
@@ -95,7 +105,7 @@ export function createTaskApiRouter(input: {
     return res.status(201).json(review);
   });
 
-  router.post("/reviews/:id/remind", async (req, res) => {
+  router.post("/reviews/:id/remind", reviewWrites, async (req: Request<{ id: string }>, res) => {
     if (!input.reviews) return res.sendStatus(503);
     const review = await input.db.reviewById(req.params.id);
     if (!review) return res.sendStatus(404);

@@ -72,6 +72,31 @@ describe("task API", () => {
   });
   afterEach(async () => { await db.close(); });
 
+  it("throttles a signed review write burst across both routes while keeping reads available", async () => {
+    const key = { workspaceId: "T", channelId: "D", threadTs: "100.0", user: "U" };
+    const proposal = { id: "review", owner: "owner", issue: "EX-1", brief: "Scope", url: "https://linear.app/example/issue/EX-1" };
+    const messages: string[] = [];
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        verifyRecipient: async () => key.user,
+        open: async () => { messages.push("proposal"); return key; },
+        remind: async () => { messages.push("reminder"); },
+      },
+    }));
+    await signed("post", "/reviews", proposal).expect(201);
+    for (let n = 0; n < 100; n++) {
+      const response = await signed("post", "/reviews", proposal);
+      if (response.status === 429) break;
+      expect(response.status).toBe(200);
+    }
+    await signed("post", "/reviews/review/remind", { sourceTs: null }).expect(429).expect("Retry-After", /^\d+$/);
+    await signed("post", "/reviews", { ...proposal, id: "another" }).expect(429);
+    await signed("get", "/reviews/review").expect(200);
+    expect(messages).toEqual(["proposal"]);
+  });
+
   it("reuses an existing DM and blocks reminders racing an owner reply", async () => {
     const key = { workspaceId: "T1", channelId: "D1", threadTs: "100.0", user: "U1" };
     const proposal = { id: "review", owner: "owner", issue: "EX-1", brief: "Adjust the parser", url: "https://linear.app/example/issue/EX-1" };
