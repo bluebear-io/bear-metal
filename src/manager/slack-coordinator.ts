@@ -1,3 +1,4 @@
+import { reviewPrompt, reviewTool } from "./review.js";
 import { randomUUID } from "node:crypto";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -213,7 +214,22 @@ export class SlackCoordinator {
         }
         const sourceUsers = new Map(thread.filter((message) => message.user).map((message) => [message.ts, message.user!]));
         for (const edit of edits) sourceUsers.set(edit.ts, edit.user);
-        const tools = this.createTools(key, batch, undefined, decisions, sourceUsers, undefined, (reply) => replies.push(reply), (sourceTs) => { unsubscribeTs = sourceTs; }, requiredResponses);
+        let tools = this.createTools(key, batch, undefined, decisions, sourceUsers, undefined, (reply) => replies.push(reply), (sourceTs) => { unsubscribeTs = sourceTs; }, requiredResponses);
+        const review = await this.input.db.reviewForThread(key);
+        if (review) {
+          if (batch.some(ts => sourceUsers.get(ts) !== review.user) ||
+              await this.input.linear.findUserIdByEmail(await this.input.api.getUserEmail(review.user)) !== review.owner) {
+            throw new Error("Slack sender does not match the proposal owner");
+          }
+          tools = tools.filter(tool => ["start_research", "get_thread_task", "get_message_revision"].includes(tool.name));
+          tools.push(reviewTool(review, latestBatchTs, sources.has(latestBatchTs), async (next, text) => {
+            const saved = await this.input.db.queueSlackCoordinationReply(key, { sourceTs: latestBatchTs, requestIndex: 1, text, direct: true });
+            if (saved.text !== text) throw new Error("Conflicting decision for this reply");
+            await this.input.db.saveReview(next);
+            replies.push(saved);
+            for (const ts of batch) decisions.add(ts);
+          }));
+        }
         const task: Task = {
           type: "coordinator",
           id: randomUUID(),
@@ -232,7 +248,7 @@ export class SlackCoordinator {
           gateway: this.input.gateway,
           getGithubToken: () => this.input.github.getInstallationToken(),
           tools,
-          prompt: messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message")),
+          prompt: review ? reviewPrompt(review, payload) : messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message")),
           stopRequested: () => unsubscribeTs !== undefined,
           output: () => ({ replies: unsubscribeTs ? [] : replies.map((reply) => reply.text), decision: unsubscribeTs ? "Unsubscribed from this thread." : "Requests processed." }),
           validateOutcome: async () => assertDecisions(),

@@ -237,6 +237,17 @@ export class SlackIntegration implements Integration {
 
   async postThreadMessage(channel: string, threadTs: string, text: string, blocks?: Array<Record<string, unknown>>): Promise<string> {
     if (!channel || !threadTs || !text.trim()) throw new Error("Slack thread reply requires channel, thread timestamp, and text");
+    return (await this.sendMessage(channel, text, threadTs, blocks)).ts;
+  }
+
+  async openReview(user: string, text: string) {
+    if (!/^U[A-Z0-9]+$/.test(user) || !text.trim()) throw new Error("Expected a Slack member and proposal");
+    const sent = await this.sendMessage(user, text);
+    if (!sent.channel?.startsWith("D")) throw new Error("Slack did not confirm a direct message");
+    return { channelId: sent.channel, threadTs: sent.ts };
+  }
+
+  private async sendMessage(channel: string, text: string, threadTs?: string, blocks?: Array<Record<string, unknown>>) {
     const response = await this.fetchImpl(`${this.apiBaseUrl}/chat.postMessage`, {
       method: "POST",
       headers: {
@@ -247,12 +258,12 @@ export class SlackIntegration implements Integration {
     });
     if (response.status === 429) throw new SlackThreadReplyRejectedError("Slack chat.postMessage HTTP 429");
     if (!response.ok) throw new Error(`Slack chat.postMessage HTTP ${response.status}; delivery is uncertain`);
-    const body = (await response.json()) as { ok?: boolean; ts?: string; error?: string };
+    const body = (await response.json()) as { ok?: boolean; ts?: string; channel?: string; error?: string };
     if (body.ok === false && body.error && CONFIRMED_REPLY_REJECTIONS.has(body.error)) {
       throw new SlackThreadReplyRejectedError(`Slack chat.postMessage rejected: ${body.error}`, body.error);
     }
     if (body.ok !== true || typeof body.ts !== "string" || !body.ts) throw new Error(`Slack chat.postMessage failed: ${body.error ?? "missing ts"}; delivery is uncertain`);
-    return body.ts;
+    return { ts: body.ts, channel: body.channel };
   }
 
   async postThreadMarkdownFile(channel: string, threadTs: string, comment: string, markdown: string): Promise<void> {

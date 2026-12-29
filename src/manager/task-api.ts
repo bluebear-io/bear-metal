@@ -31,6 +31,10 @@ export function createTaskApiRouter(input: {
   signingSecret: string;
   logger: Logger;
   tickets?: TicketDelegation;
+  reviews?: {
+    open(issue: string, owner: string, brief: string, url: string): Promise<{ workspaceId: string; channelId: string; threadTs: string; user: string }>;
+    remind(review: import("../db/review.js").Review): Promise<void>;
+  };
   /** Starts a worker poll right away instead of waiting for the next interval. */
   wake: () => void;
 }): Router {
@@ -44,6 +48,36 @@ export function createTaskApiRouter(input: {
       return;
     }
     next();
+  });
+
+  router.get("/reviews/:id", async (req, res) => {
+    const review = await input.db.reviewById(req.params.id);
+    if (!review) return res.sendStatus(404);
+    return res.json(review);
+  });
+
+  router.post("/reviews", async (req, res) => {
+    if (!input.reviews) return res.sendStatus(503);
+    const { id, issue, owner, brief, url } = JSON.parse(req.body.toString("utf8"));
+    if (![id, issue, owner, brief, url].every(v => typeof v === "string" && v.trim()) ||
+        !/^https:\/\/linear\.app\/[^<>|\s]+$/.test(url) || !/^[A-Za-z0-9_-]+-\d+$/.test(issue) || brief.length > 30000) return res.sendStatus(400);
+    const existing = await input.db.reviewById(id);
+    if (existing) return existing.owner === owner && existing.issue === issue && existing.brief === brief ? res.json(existing) : res.sendStatus(409);
+    const key = await input.reviews.open(issue, owner, brief, url);
+    const review = { ...key, id, owner, issue, brief };
+    await input.db.saveReview(review);
+    await input.db.followSlackThread(key, key.threadTs, true);
+    return res.status(201).json(review);
+  });
+
+  router.post("/reviews/:id/remind", async (req, res) => {
+    if (!input.reviews) return res.sendStatus(503);
+    const review = await input.db.reviewById(req.params.id);
+    if (!review) return res.sendStatus(404);
+    const { sourceTs } = JSON.parse(req.body.toString("utf8"));
+    if (review.decision === "pending" || (review.sourceTs ?? null) !== sourceTs) return res.sendStatus(409);
+    await input.reviews.remind(review);
+    return res.json({ sent: true });
   });
 
   /** Creates a coding task and delegates its ticket; a retry of a created task returns it without touching Linear. */

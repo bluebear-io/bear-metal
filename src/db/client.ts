@@ -1,3 +1,4 @@
+import type { Review } from "./review.js";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -761,6 +762,9 @@ export interface DbClient {
   listAgentRuns(page: number, pageSize: number): Promise<{ items: AgentRunSummary[]; total: number; page: number; pageSize: number }>;
   listTasks(options: TaskListOptions): Promise<{ items: TaskListItem[]; total: number; page: number; pageSize: number }>;
   getAgentRunDetail(id: string): Promise<{ run: AgentRunSummary; trace: AgentTraceEvent[] } | null>;
+  saveReview(review: Review): Promise<void>;
+  reviewById(id: string): Promise<Review | null>;
+  reviewForThread(key: SlackThreadKey): Promise<Review | null>;
   followSlackThread(key: SlackThreadKey, firstMessageTs: string, directMessage?: boolean): Promise<void>;
   getSlackThreadActivation(key: SlackThreadKey): Promise<{ directMessage: boolean; mentionTimestamps: string[] }>;
   queueSlackCoordinationReply(key: SlackThreadKey, reply: SlackCoordinationReply): Promise<SlackReplyDelivery>;
@@ -1818,6 +1822,39 @@ export class SqlDbClient implements DbClient {
     return { run: rowToAgentRun(rows[0]), trace: events };
   }
 
+  async saveReview(review: Review): Promise<void> {
+    const { id, workspaceId, channelId, threadTs, sourceTs } = review;
+    if (!sourceTs) {
+      await this.run("INSERT INTO slack_reviews (id,workspace_id,channel_id,thread_ts,record,source_ts) VALUES (?,?,?,?,?,?)",
+        [id, workspaceId, channelId, threadTs, JSON.stringify(review), threadTs]);
+      return;
+    }
+    const updated = await this.run(
+      `UPDATE slack_reviews SET record = ?, source_ts = ?, invalidated = 0 WHERE id = ? AND workspace_id = ? AND channel_id = ? AND thread_ts = ? AND source_ts < ?`,
+      [JSON.stringify(review), sourceTs, id, workspaceId, channelId, threadTs, sourceTs]);
+    if (!updated.changes && (await this.reviewForThread(review))?.sourceTs !== sourceTs) throw new Error("Outdated conversation decision");
+  }
+
+  async reviewForThread(key: SlackThreadKey): Promise<Review | null> {
+    const [row] = await this.query<{record: string}>(
+      "SELECT record FROM slack_reviews WHERE workspace_id = ? AND channel_id = ? AND thread_ts = ?",
+      [key.workspaceId, key.channelId, key.threadTs]);
+    return row ? JSON.parse(row.record) as Review : null;
+  }
+
+  async reviewById(id: string): Promise<Review | null> {
+    const [row] = await this.query<{record: string; stale: number}>(
+      `SELECT r.record, CASE WHEN r.invalidated = 1 OR EXISTS (
+         SELECT 1 FROM slack_processed_messages m
+         WHERE m.workspace_id = r.workspace_id AND m.channel_id = r.channel_id AND m.thread_ts = r.thread_ts
+           AND (m.message_ts > r.source_ts OR m.processed_at IS NULL)
+       ) THEN 1 ELSE 0 END AS stale FROM slack_reviews r WHERE r.id = ?`, [id]);
+    if (!row) return null;
+    const review = JSON.parse(row.record) as Review;
+    if (row.stale) return { ...review, decision: "pending" };
+    return review;
+  }
+
   async followSlackThread(key: SlackThreadKey, firstMessageTs: string, directMessage = false): Promise<void> {
     await this.run(
       `INSERT INTO slack_thread_mentions (workspace_id, channel_id, thread_ts, message_ts) VALUES (?, ?, ?, ?)
@@ -2019,6 +2056,12 @@ export class SqlDbClient implements DbClient {
   }
 
   async abandonSlackDeletedMessage(workspaceId: string, channelId: string, deletedTs: string): Promise<SlackThreadKey[]> {
+    await this.run(
+      `UPDATE slack_reviews SET invalidated = 1
+       WHERE workspace_id = ? AND channel_id = ? AND source_ts IN
+       (SELECT message_ts FROM slack_processed_messages WHERE workspace_id = ? AND channel_id = ?
+        AND (message_ts = ? OR original_message_ts = ?))`,
+      [workspaceId, channelId, workspaceId, channelId, deletedTs, deletedTs]);
     const rows = await this.query<{ thread_ts: string }>(
       `SELECT DISTINCT thread_ts FROM slack_processed_messages
        WHERE workspace_id = ? AND channel_id = ? AND processed_at IS NULL

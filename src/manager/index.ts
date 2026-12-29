@@ -139,6 +139,7 @@ const tracePurgeTimer = setInterval(() => {
 
 let scheduler: Scheduler | null = null;
 let taskWorker: TaskWorker | null = null;
+let reviews: Parameters<typeof createTaskApiRouter>[0]["reviews"];
 let slackCoordinator: SlackCoordinator | null = null;
 let slackResearch: SlackResearchWorker | null = null;
 let slackEvents: ReturnType<typeof createSlackEventsRouter> | undefined;
@@ -150,6 +151,30 @@ if (!runtimeConfig.apiOnly && slack && slackToken && customizationConfig.slack?.
   const threadApi = new SlackThreadApi(slackRead, slack);
   const workspaceId = auth.team_id;
   const authorizeSlackUser = customizationConfig.slack.authorizeUser;
+  const reviewUser = async (issue: string, owner: string) => {
+    const ticket = await linear.getTicket(issue);
+    if (ticket.assignee?.id !== owner || !ticket.assignee.email) throw new Error("Review ownership is unresolved");
+    const result = await slackRead.call("users.lookupByEmail", { email: ticket.assignee.email }) as { ok?: boolean; user?: { id: string } };
+    if (!result.ok || !result.user?.id) throw new Error("Cannot identify Slack recipient");
+    const member = await threadApi.getUser(result.user.id);
+    if (member.deleted || member.isBot || member.guest || member.teamId !== workspaceId ||
+        (authorizeSlackUser && !await authorizeSlackUser(member, workspaceId))) throw new Error("Ineligible review recipient");
+    return member.id;
+  };
+  reviews = {
+    async open(issue, owner, brief, url) {
+      const user = await reviewUser(issue, owner);
+      const escaped = brief.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      const sent = await slack.openReview(user, `<${url}|${issue}> · Should I implement this proposal? Reply here to discuss, postpone or decline.
+
+${escaped}`);
+      return { ...sent, workspaceId, user };
+    },
+    async remind(review) {
+      if (await reviewUser(review.issue, review.owner) !== review.user) throw new Error("Review owner changed");
+      await slack.postThreadMessage(review.channelId, review.threadTs, `Should I implement the current proposal for ${review.issue}, or would you like to discuss it?`);
+    },
+  };
   const reactionTrigger = customizationConfig.slack.reactionTrigger;
   const slackGatewayHandlers = createAgentToolHandlers({
     github: agentGithub,
@@ -212,6 +237,7 @@ if (!runtimeConfig.apiOnly && customizationConfig.taskApi) {
     signingSecret: await resolveSecret(customizationConfig.taskApi.getSigningSecret, "config.taskApi.getSigningSecret result"),
     logger,
     tickets,
+    reviews,
     wake: () => worker.wake(),
   });
 }

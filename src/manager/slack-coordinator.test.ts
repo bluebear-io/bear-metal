@@ -2068,3 +2068,36 @@ describe("Slack coordinator", () => {
     }
   });
 });
+
+it("keeps backlog decisions bound to the DM owner and proposal", async () => {
+  const db = await makeDb();
+  const { api } = makeApi([{ ts: "100.1", user: "U1", text: "go ahead" }]);
+  try {
+    await db.saveReview({ ...key, id: "review", user: "U1", owner: "linear-user-1", issue: "A-1", brief: "Fix pagination" });
+    await db.recordSlackMessage(key, "100.1");
+    const coordinator = makeCoordinator({ db, api, runAgent: async ({ tools }) => {
+      if (tools.some(tool => tool.name === "create_ticket")) throw new Error("Backlog thread can delegate directly");
+      await tools.find(tool => tool.name === "review_decision")!.execute("decision", {
+        sourceTs: "100.1", decision: "approve",
+      }, undefined, undefined, {} as never);
+    } });
+    await coordinator.wake(key);
+    expect(await db.reviewById("review")).toMatchObject({ sourceTs: "100.1", decision: "approve", brief: "Fix pagination" });
+    await db.recordSlackEdit(key, "100.2", "100.1", "U1", "Wait");
+    expect(await db.reviewById("review")).toMatchObject({ decision: "pending" });
+  } finally { await db.close(); }
+});
+
+it("keeps a previous approval on hold when research supersedes it", async () => {
+  const db = await makeDb();
+  try {
+    const review = { ...key, id: "one", user: "U1", owner: "linear-user-1", issue: "EX-1", brief: "First proposal" };
+    await db.saveReview(review);
+    await db.recordSlackMessage(key, "100.1");
+    await db.saveReview({ ...review, sourceTs: "100.1", decision: "approve" });
+    await db.markSlackMessagesProcessed(key, ["100.1"]);
+    await db.recordSlackMessage(key, "100.2");
+    await db.markSlackMessagesProcessed(key, ["100.2"]);
+    expect((await db.reviewById("one"))?.decision).toBe("pending");
+  } finally { await db.close(); }
+});

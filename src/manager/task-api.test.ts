@@ -72,6 +72,33 @@ describe("task API", () => {
   });
   afterEach(async () => { await db.close(); });
 
+  it("reuses an existing DM and blocks reminders racing an owner reply", async () => {
+    const key = { workspaceId: "T1", channelId: "D1", threadTs: "100.0", user: "U1" };
+    const proposal = { id: "review", owner: "owner", issue: "EX-1", brief: "Adjust the parser", url: "https://linear.app/example/issue/EX-1" };
+    const messages: string[] = [];
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        open: async () => { messages.push("proposal"); return key; },
+        remind: async () => { messages.push("reminder"); },
+      },
+    }));
+    await signed("post", "/reviews", proposal).expect(201);
+    await signed("post", "/reviews", proposal).expect(200);
+    await signed("post", "/reviews", { ...proposal, brief: "Other scope" }).expect(409);
+    await db.recordSlackMessage(key, "100.1");
+    await signed("post", "/reviews/review/remind", { sourceTs: null }).expect(409);
+    expect(messages).toEqual(["proposal"]);
+  });
+
+  it("exposes the current owner decision only through a signed request", async () => {
+    const key = { workspaceId: "T", channelId: "D", threadTs: "100.0" };
+    await db.saveReview({ ...key, id: "review", user: "U", owner: "owner", issue: "EX-1", brief: "Review this" });
+    await request(app).get("/task-api/reviews/review").expect(401);
+    expect((await signed("get", "/reviews/review")).body).toMatchObject({ id: "review", owner: "owner" });
+  });
+
   it("creates a task without a ticket that the ticket scheduler never picks up", async () => {
     const created = await signed("post", "/tasks", taskBody());
     expect(created.status).toBe(202);
