@@ -26,7 +26,7 @@ import { SlackThreadApi } from "./slack-thread-api.js";
 import { createReactionIntake } from "./slack-reaction-intake.js";
 import { SlackCoordinator } from "./slack-coordinator.js";
 import { SlackResearchWorker } from "./slack-research.js";
-import { createTaskApiRouter } from "./task-api.js";
+import { createTaskApiRouter, IneligibleRecipient } from "./task-api.js";
 import { ApiTaskWorker } from "./api-task-worker.js";
 
 const runtimeConfig = loadConfig();
@@ -153,17 +153,17 @@ if (!runtimeConfig.apiOnly && slack && slackToken && customizationConfig.slack?.
   const authorizeSlackUser = customizationConfig.slack.authorizeUser;
   const reviewUser = async (issue: string, owner: string) => {
     const ticket = await linear.getTicket(issue);
-    if (ticket.assignee?.id !== owner || !ticket.assignee.email) throw new Error("Review ownership is unresolved");
+    if (ticket.assignee?.id !== owner || !ticket.assignee.email) throw new IneligibleRecipient("Review ownership is unresolved");
     const result = await slackRead.call("users.lookupByEmail", { email: ticket.assignee.email }) as { ok?: boolean; user?: { id: string } };
     if (!result.ok || !result.user?.id) throw new Error("Cannot identify Slack recipient");
     const member = await threadApi.getUser(result.user.id);
     if (member.deleted || member.isBot || member.guest || member.teamId !== workspaceId ||
-        (authorizeSlackUser && !await authorizeSlackUser(member, workspaceId))) throw new Error("Ineligible review recipient");
+        (authorizeSlackUser && !await authorizeSlackUser(member, workspaceId))) throw new IneligibleRecipient("Ineligible review recipient");
     return member.id;
   };
   reviews = {
-    async open(issue, owner, brief, url) {
-      const user = await reviewUser(issue, owner);
+    verifyRecipient: reviewUser,
+    async open(issue, user, brief, url) {
       const escaped = brief.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
       const sent = await slack.openReview(user, `<${url}|${issue}> · Should I implement this proposal? Reply here to discuss, postpone or decline.
 
@@ -171,7 +171,6 @@ ${escaped}`);
       return { ...sent, workspaceId, user };
     },
     async remind(review) {
-      if (await reviewUser(review.issue, review.owner) !== review.user) throw new Error("Review owner changed");
       await slack.postThreadMessage(review.channelId, review.threadTs, `Should I implement the current proposal for ${review.issue}, or would you like to discuss it?`);
     },
   };

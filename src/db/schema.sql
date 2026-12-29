@@ -412,3 +412,8 @@ CREATE TABLE IF NOT EXISTS slack_reviews (
   source_ts TEXT NOT NULL,
   UNIQUE (workspace_id, channel_id, thread_ts)
 );
+
+CREATE TABLE IF NOT EXISTS slack_review_deliveries (
+  id TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL
+);

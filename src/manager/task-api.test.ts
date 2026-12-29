@@ -80,6 +80,7 @@ describe("task API", () => {
     app.use("/task-api", createTaskApiRouter({
       db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
       reviews: {
+        verifyRecipient: async () => "U1",
         open: async () => { messages.push("proposal"); return key; },
         remind: async () => { messages.push("reminder"); },
       },
@@ -90,6 +91,64 @@ describe("task API", () => {
     await db.recordSlackMessage(key, "100.1");
     await signed("post", "/reviews/review/remind", { sourceTs: null }).expect(409);
     expect(messages).toEqual(["proposal"]);
+  });
+
+  it("reserves concurrent deliveries and recognizes the original request after revision", async () => {
+    const key = { workspaceId: "T", channelId: "D", threadTs: "100.0", user: "U" };
+    const proposal = { id: "review", owner: "owner", issue: "EX-1", brief: "Original", url: "https://linear.app/example/issue/EX-1" };
+    const messages: string[] = [];
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        open: async () => { messages.push("dm"); await new Promise(resolve => setTimeout(resolve, 30)); return key; },
+        remind: async () => { messages.push("reminder"); },
+        verifyRecipient: async () => { await db.recordSlackMessage(key, "100.3"); return "U"; },
+      },
+    }));
+    const responses = await Promise.all([signed("post", "/reviews", proposal), signed("post", "/reviews", proposal)]);
+    expect(responses.map(r => r.status).sort()).toEqual([201, 409]);
+    await db.saveReview({ ...key, ...proposal, brief: "Revision", decision: "revise", sourceTs: "100.2" });
+    await signed("post", "/reviews", proposal).expect(200);
+    await signed("post", "/reviews/review/remind", { sourceTs: "100.2" }).expect(409);
+    expect(messages).toEqual(["dm"]);
+  });
+
+  it("checks for an owner reply arriving during recipient lookup", async () => {
+    const key = { workspaceId: "T", channelId: "D", threadTs: "100.0" };
+    await db.saveReview({ ...key, id: "race", user: "U", owner: "owner", issue: "EX-1", brief: "Scope" });
+    await db.followSlackThread(key, key.threadTs, true);
+    let sent = false;
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        verifyRecipient: async () => { await db.recordSlackMessage(key, "100.1"); return "U"; },
+        open: async () => ({ ...key, user: "U" }),
+        remind: async () => { sent = true; },
+      },
+    }));
+    await signed("post", "/reviews/race/remind", { sourceTs: null }).expect(409);
+    expect(sent).toBe(false);
+  });
+
+  it("rejects malformed input and holds an ambiguous send across replay", async () => {
+    let sends = 0;
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        verifyRecipient: async () => "U",
+        open: async () => { sends++; throw new Error("response lost"); },
+        remind: async () => {},
+      },
+    }));
+    await signed("post", "/reviews", null).expect(400);
+    const proposal = { id: "review", owner: "owner", issue: "EX-1", brief: "Brief", url: "https://linear.app/example/issue/EX-1" };
+    await signed("post", "/reviews", proposal).expect(502);
+    await signed("post", "/reviews", proposal).expect(409);
+    await signed("get", "/reviews/review").expect(409);
+    expect(sends).toBe(1);
   });
 
   it("exposes the current owner decision only through a signed request", async () => {

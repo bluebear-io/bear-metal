@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Review } from "./review.js";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -762,6 +763,8 @@ export interface DbClient {
   listAgentRuns(page: number, pageSize: number): Promise<{ items: AgentRunSummary[]; total: number; page: number; pageSize: number }>;
   listTasks(options: TaskListOptions): Promise<{ items: TaskListItem[]; total: number; page: number; pageSize: number }>;
   getAgentRunDetail(id: string): Promise<{ run: AgentRunSummary; trace: AgentTraceEvent[] } | null>;
+  hasReviewDelivery(id: string): Promise<boolean>;
+  reserveReviewDelivery(id: string, hash: string): Promise<"reserved" | "existing" | "conflict">;
   saveReview(review: Review): Promise<void>;
   reviewById(id: string): Promise<Review | null>;
   reviewForThread(key: SlackThreadKey): Promise<Review | null>;
@@ -1822,6 +1825,18 @@ export class SqlDbClient implements DbClient {
     return { run: rowToAgentRun(rows[0]), trace: events };
   }
 
+  async hasReviewDelivery(id: string) {
+    return (await this.query("SELECT 1 FROM slack_review_deliveries WHERE id = ?", [id])).length > 0;
+  }
+
+  async reserveReviewDelivery(id: string, hash: string) {
+    const inserted = await this.run(
+      "INSERT INTO slack_review_deliveries (id, request_hash) VALUES (?, ?) ON CONFLICT (id) DO NOTHING", [id, hash]);
+    if (inserted.changes) return "reserved" as const;
+    const [row] = await this.query<{ request_hash: string }>("SELECT request_hash FROM slack_review_deliveries WHERE id = ?", [id]);
+    return row?.request_hash === hash ? "existing" as const : "conflict" as const;
+  }
+
   async saveReview(review: Review): Promise<void> {
     const { id, workspaceId, channelId, threadTs, sourceTs } = review;
     if (!sourceTs) {
@@ -1830,9 +1845,11 @@ export class SqlDbClient implements DbClient {
       return;
     }
     const updated = await this.run(
-      `UPDATE slack_reviews SET record = ?, source_ts = ?, invalidated = 0 WHERE id = ? AND workspace_id = ? AND channel_id = ? AND thread_ts = ? AND source_ts < ?`,
+      `UPDATE slack_reviews SET record = ?, source_ts = ?, invalidated = 0 WHERE id = ? AND workspace_id = ? AND channel_id = ? AND thread_ts = ? AND CAST(source_ts AS NUMERIC) < CAST(? AS NUMERIC)`,
       [JSON.stringify(review), sourceTs, id, workspaceId, channelId, threadTs, sourceTs]);
-    if (!updated.changes && (await this.reviewForThread(review))?.sourceTs !== sourceTs) throw new Error("Outdated conversation decision");
+    if (!updated.changes && !isDeepStrictEqual(await this.reviewForThread(review), review)) {
+      throw new Error("Outdated or conflicting conversation decision");
+    }
   }
 
   async reviewForThread(key: SlackThreadKey): Promise<Review | null> {
@@ -1847,7 +1864,7 @@ export class SqlDbClient implements DbClient {
       `SELECT r.record, CASE WHEN r.invalidated = 1 OR EXISTS (
          SELECT 1 FROM slack_processed_messages m
          WHERE m.workspace_id = r.workspace_id AND m.channel_id = r.channel_id AND m.thread_ts = r.thread_ts
-           AND (m.message_ts > r.source_ts OR m.processed_at IS NULL)
+           AND (CAST(m.message_ts AS NUMERIC) > CAST(r.source_ts AS NUMERIC) OR m.processed_at IS NULL)
        ) THEN 1 ELSE 0 END AS stale FROM slack_reviews r WHERE r.id = ?`, [id]);
     if (!row) return null;
     const review = JSON.parse(row.record) as Review;
