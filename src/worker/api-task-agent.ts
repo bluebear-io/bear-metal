@@ -177,7 +177,7 @@ export async function runApiTaskAgent(input: {
             const raw = event.message.rawStopReason ? redactTraceText(event.message.rawStopReason).slice(0, 100) : null;
             const message = event.message.errorMessage ? redactTraceText(event.message.errorMessage).slice(0, 500) : null;
             lastStop = [raw ?? stopReason, message].filter(Boolean).join(": ");
-            lastStopReason = raw ? undefined : stopReason;
+            lastStopReason = stopReason;
             traceWriter.record("turn_end", { stopReason, rawStopReason: raw, errorMessage: message });
           }
         }

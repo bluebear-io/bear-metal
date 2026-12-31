@@ -219,13 +219,17 @@ describe("API task agent", () => {
     expect(outcome).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: refusal: The model declined)" });
   });
 
-  it("reminds a model that ended its turn without submitting, once", async () => {
+  it.each<Record<string, string>>([
+    { stopReason: "length" },
+    { stopReason: "stop", rawStopReason: "end_turn" },
+    { stopReason: "length", rawStopReason: "max_tokens" },
+  ])("reminds once after %j without submission", async (stop) => {
     const task = await createTask();
     let prompts = 0;
     sessionFactory.mockImplementation(fakeSession(async ({ tools, turnEnd }) => {
       prompts += 1;
       if (prompts === 2) await tool(tools, "submit_result").execute("1", { message: "Done", result: { summary: "ok" } });
-      else turnEnd({ stopReason: "length" });
+      else turnEnd(stop);
     }));
     const outcome = await run(task);
     expect(prompts).toBe(2);
