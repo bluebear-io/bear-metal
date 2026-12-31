@@ -73,6 +73,8 @@ function taskPrompt(task: ApiTaskRecord, repoRoot: string): string {
  * Runs one task API task without a ticket to its outcome. Stops itself at the request's deadline or token budget, and when
  * `canceled()` turns true. Never throws for agent failures.
  */
+const SUBMIT_REMINDER = "You ended your turn without calling submit_result, so nothing was submitted. Call submit_result now with your complete result. Do not repeat work you have already done.";
+
 export async function runApiTaskAgent(input: {
   task: ApiTaskRecord;
   config: BearMetalConfig;
@@ -93,6 +95,7 @@ export async function runApiTaskAgent(input: {
   let error: string | null = null;
   // Why the model ended its last turn; without it, a turn that ends with no text and no tool call cannot be told apart from a refusal or a provider error.
   let lastStop: string | undefined;
+  let lastStopReason: string | undefined;
   let netrcDir: string | undefined;
   const stopController = new AbortController();
   const stop = (reason: StopReason) => {
@@ -174,6 +177,7 @@ export async function runApiTaskAgent(input: {
             const raw = event.message.rawStopReason ? redactTraceText(event.message.rawStopReason).slice(0, 100) : null;
             const message = event.message.errorMessage ? redactTraceText(event.message.errorMessage).slice(0, 500) : null;
             lastStop = [raw ?? stopReason, message].filter(Boolean).join(": ");
+            lastStopReason = raw ? undefined : stopReason;
             traceWriter.record("turn_end", { stopReason, rawStopReason: raw, errorMessage: message });
           }
         }
@@ -192,6 +196,9 @@ export async function runApiTaskAgent(input: {
         (outcome) => logger.warn({ outcome: outcome.status, taskId: task.id }, "pi extension binding settled after stop"),
       );
       if (!stopReason) await session.prompt(prompt);
+      // A model that finished its turn, or ran out of output, without submitting gets one reminder. A refusal, provider
+      // error or safety filter is never re-prompted: the task fails with that stop reason.
+      if (!stopReason && !submitted && (lastStopReason === "stop" || lastStopReason === "length")) await session.prompt(SUBMIT_REMINDER);
     } finally {
       unsubscribe();
       stopController.signal.removeEventListener("abort", onStop);

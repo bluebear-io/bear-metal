@@ -219,6 +219,30 @@ describe("API task agent", () => {
     expect(outcome).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: refusal: The model declined)" });
   });
 
+  it("reminds a model that ended its turn without submitting, once", async () => {
+    const task = await createTask();
+    let prompts = 0;
+    sessionFactory.mockImplementation(fakeSession(async ({ tools, turnEnd }) => {
+      prompts += 1;
+      if (prompts === 2) await tool(tools, "submit_result").execute("1", { message: "Done", result: { summary: "ok" } });
+      else turnEnd({ stopReason: "length" });
+    }));
+    const outcome = await run(task);
+    expect(prompts).toBe(2);
+    expect(outcome).toMatchObject({ status: "succeeded" });
+  });
+
+  it("does not remind twice, nor after a refusal", async () => {
+    let prompts = 0;
+    sessionFactory.mockImplementation(fakeSession(async ({ turnEnd }) => { prompts += 1; turnEnd({ stopReason: "stop" }); }));
+    expect(await run(await createTask())).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: stop)" });
+    expect(prompts).toBe(2);
+    prompts = 0;
+    sessionFactory.mockImplementation(fakeSession(async ({ turnEnd }) => { prompts += 1; turnEnd({ stopReason: "error", rawStopReason: "content_filtered" }); }));
+    expect(await run(await createTask())).toMatchObject({ status: "failed", error: "The agent ended without calling submit_result (last stop: content_filtered)" });
+    expect(prompts).toBe(1);
+  });
+
   it("redacts and bounds the provider message it names", async () => {
     const task = await createTask();
     sessionFactory.mockImplementation(fakeSession(async ({ turnEnd }) => { turnEnd({ stopReason: "error", errorMessage: `Authorization: Bearer secret-token ${"x".repeat(1_000)}` }); }));
