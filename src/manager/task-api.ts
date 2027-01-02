@@ -36,6 +36,7 @@ export function createTaskApiRouter(input: {
   logger: Logger;
   tickets?: TicketDelegation;
   reviews?: {
+    followUpDecision?: string;
     verifyRecipient(issue: string, owner: string): Promise<string>;
     open(issue: string, user: string, brief: string, url: string): Promise<{ workspaceId: string; channelId: string; threadTs: string; user: string }>;
     remind(review: import("../db/review.js").Review): Promise<void>;
@@ -114,7 +115,7 @@ export function createTaskApiRouter(input: {
     if (await input.reviews.verifyRecipient(review.issue, review.owner) !== review.user) return res.sendStatus(403);
     const current = await input.db.reviewById(review.id);
     if (!current || current.sourceTs !== review.sourceTs || current.decision !== review.decision ||
-        (current.decision && current.decision !== "defer")) return res.sendStatus(409);
+        (current.decision && current.decision !== input.reviews.followUpDecision)) return res.sendStatus(409);
     if ((review.sourceTs ?? null) !== sourceTs) return res.sendStatus(409);
     await input.reviews.remind(review);
     return res.json({ sent: true });

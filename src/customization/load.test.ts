@@ -59,7 +59,13 @@ describe("configuration validation", () => {
   it("rejects incomplete review customization before enabling Slack reviews", () => {
     const slack = { notificationChannel: "C1", getBotToken: () => "token",
       reviews: { context: "Review this proposal", opening: () => "Proposal", reminder: () => "Reminder" } };
-    expect(() => validateBearMetalConfig({ ...valid(), slack })).toThrow("config.slack.reviews.response");
+    expect(() => validateBearMetalConfig({ ...valid(), slack })).toThrow("config.slack.reviews.decisions");
+  });
+  it.each(["approve", "revise", "pending", "unknown"])("rejects unsafe follow-up decision %s", followUpDecision => {
+    const slack = { notificationChannel: "C1", getBotToken: () => "token",
+      reviews: { context: "Review", opening: () => "Proposal", reminder: () => "Reminder",
+        decisions: { approve: () => "Approved", revise: () => "Revised" }, followUpDecision } };
+    expect(() => validateBearMetalConfig({ ...valid(), slack })).toThrow("followUpDecision");
   });
   it("validates the optional task API settings", () => {
     const config = valid();

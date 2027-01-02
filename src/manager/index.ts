@@ -164,6 +164,7 @@ if (!runtimeConfig.apiOnly && slack && slackToken && customizationConfig.slack?.
   };
   const reviewConfig = customizationConfig.slack.reviews;
   if (reviewConfig) reviews = {
+    followUpDecision: reviewConfig.followUpDecision,
     verifyRecipient: reviewUser,
     async open(issue, user, brief, url) {
       const text = reviewConfig.opening({ issueLink: `<${url}|${issue}>`, brief: escapeBrief(brief) });

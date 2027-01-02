@@ -6,7 +6,7 @@ export interface Review extends SlackThreadKey {
   user: string;
   issue: string;
   brief: string;
-  decision?: "pending" | "approve" | "decline" | "pause" | "resume" | "defer" | "revise" | "discuss";
+  decision?: string;
   sourceTs?: string;
   revisionTs?: string;
   until?: string;

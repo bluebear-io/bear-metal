@@ -43,7 +43,22 @@ export function validateBearMetalConfig(value: unknown): Readonly<BearMetalConfi
     if (slack.reviews !== undefined) {
       const reviews = object(slack.reviews, "config.slack.reviews");
       nonEmptyString(reviews.context, "config.slack.reviews.context");
-      for (const name of ["opening", "reminder", "response"]) callable(reviews[name], `config.slack.reviews.${name}`);
+      for (const name of ["opening", "reminder"]) callable(reviews[name], `config.slack.reviews.${name}`);
+      const decisions = object(reviews.decisions, "config.slack.reviews.decisions");
+      const names = Object.keys(decisions);
+      if (!names.includes("approve") || !names.includes("revise")) {
+        throw new Error("config.slack.reviews.decisions requires approve and revise");
+      }
+      for (const name of names) {
+        if (!/^[a-z][a-z0-9_]*$/.test(name) || name === "pending" || name === "discuss") {
+          throw new Error(`Invalid review decision: ${name}`);
+        }
+        callable(decisions[name], `config.slack.reviews.decisions.${name}`);
+      }
+      const followUp = reviews.followUpDecision;
+      if (followUp !== undefined && (!names.includes(followUp) || followUp === "approve" || followUp === "revise")) {
+        throw new Error("config.slack.reviews.followUpDecision must name a configured follow-up action");
+      }
     }
     if (slack.reactionTrigger !== undefined) {
       const trigger = object(slack.reactionTrigger, "config.slack.reactionTrigger");

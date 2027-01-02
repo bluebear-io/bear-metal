@@ -11,15 +11,14 @@ export type LlmProvider = "anthropic" | "openai" | "google" | "amazon-bedrock";
 
 export type SecretGetter = () => string | Promise<string>;
 
+type DecisionResponse = (input: { brief?: string; until?: string }) => string;
+
 export interface SlackReviewConfig {
   context: string;
   opening(input: { issueLink: string; brief: string }): string;
   reminder(input: { issue: string }): string;
-  response(input: {
-    decision: "approve" | "revise" | "decline" | "pause" | "resume" | "defer";
-    brief?: string;
-    until?: string;
-  }): string;
+  decisions: Record<string, DecisionResponse> & { approve: DecisionResponse; revise: DecisionResponse };
+  followUpDecision?: string;
 }
 
 export interface BearMetalConfig {

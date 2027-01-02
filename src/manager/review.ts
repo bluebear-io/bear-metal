@@ -23,26 +23,28 @@ Now: ${new Date().toISOString()}. Issue: ${review.issue}. Current brief: ${JSON.
 }
 
 export function reviewTool(config: SlackReviewConfig, review: Review, latest: string, edited: boolean, record: (next: Review, reply: string) => Promise<void>) {
+  const choices = ["discuss", ...Object.keys(config.decisions)];
   return defineTool({
     name: "review_decision", label: "Record review decision",
     description: "Record the owner's latest decision for this proposal. Supply reply for discussion and brief for revisions.",
     parameters: Type.Object({
       sourceTs: Type.String(),
-      decision: Type.Union(["approve","revise","decline","pause","resume","defer","discuss"].map(value => Type.Literal(value))),
+      decision: Type.Union(choices.map(value => Type.Literal(value))),
       brief: Type.Optional(Type.String({ minLength: 1, maxLength: 30000 })),
       reply: Type.Optional(Type.String({ minLength: 1 })),
       until: Type.Optional(Type.String()),
     }),
     execute: async (_id, { sourceTs, decision, brief, reply, until }) => {
+      if (!choices.includes(decision)) throw new Error("Unsupported review decision");
       if (latest !== sourceTs) throw new Error("Use the latest message timestamp");
       if (decision === "approve" && (edited || brief || until || reply)) throw new Error("Ask for a fresh, explicit approval");
       if (decision === "revise" && !brief?.trim()) throw new Error("A complete revision is required");
-      if (until && (decision !== "defer" || !until.endsWith("Z") || !(Date.parse(until) > Date.now()))) throw new Error("Specify a future UTC follow-up");
+      if (until && (decision !== config.followUpDecision || !until.endsWith("Z") || !(Date.parse(until) > Date.now()))) throw new Error("Specify a future UTC follow-up");
       if (decision === "discuss" && !reply?.trim()) throw new Error("A discussion reply is required");
-      const text = reviewText(decision === "discuss" ? reply! : config.response({
-        decision, brief: decision === "revise" ? escapeBrief(brief!) : undefined, until,
+      const text = reviewText(decision === "discuss" ? reply! : config.decisions[decision]!({
+        brief: decision === "revise" ? escapeBrief(brief!) : undefined, until,
       }));
-      const next: Review = { ...review, decision: decision as Review["decision"], sourceTs };
+      const next: Review = { ...review, decision, sourceTs };
       delete next.until;
       if (until) next.until = until;
       if (decision === "revise" && brief) {

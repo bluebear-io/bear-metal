@@ -157,6 +157,24 @@ describe("task API", () => {
     expect(sent).toBe(false);
   });
 
+  it("allows a reminder for the configured follow-up decision only", async () => {
+    const key = { workspaceId: "T", channelId: "D", threadTs: "100.0", user: "U" };
+    const review = { ...key, id: "later", owner: "owner", issue: "EX-1", brief: "Scope" };
+    await db.saveReview(review);
+    await db.saveReview({ ...review, decision: "postpone", sourceTs: "100.1" });
+    app = express();
+    app.use("/task-api", createTaskApiRouter({
+      db, signingSecret: secret, logger: createLogger({ name: "test", level: "silent" }), wake,
+      reviews: {
+        followUpDecision: "postpone", verifyRecipient: async () => key.user,
+        open: async () => key, remind: async () => {},
+      },
+    }));
+    await signed("post", "/reviews/later/remind", { sourceTs: "100.1" }).expect(200);
+    await db.saveReview({ ...review, decision: "approve", sourceTs: "100.2" });
+    await signed("post", "/reviews/later/remind", { sourceTs: "100.2" }).expect(409);
+  });
+
   it("rejects malformed input and holds an ambiguous send across replay", async () => {
     let sends = 0;
     app = express();
