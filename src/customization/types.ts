@@ -11,6 +11,16 @@ export type LlmProvider = "anthropic" | "openai" | "google" | "amazon-bedrock";
 
 export type SecretGetter = () => string | Promise<string>;
 
+type DecisionResponse = (input: { brief?: string; until?: string }) => string;
+
+export interface SlackReviewConfig {
+  context: string;
+  opening(input: { issueLink: string; brief: string }): string;
+  reminder(input: { issue: string }): string;
+  decisions: Record<string, DecisionResponse> & { approve: DecisionResponse; revise: DecisionResponse };
+  followUpDecision?: string;
+}
+
 export interface BearMetalConfig {
   linear: {
     clientId: string;
@@ -27,6 +37,7 @@ export interface BearMetalConfig {
     getBotToken: SecretGetter;
     getSigningSecret?: SecretGetter;
     authorizeUser?: (user: Readonly<SlackUser>, workspaceId: string) => boolean | Promise<boolean>;
+    reviews?: SlackReviewConfig;
     reactionTrigger?: { emoji: string; linearTeamId: string; linearProjectId?: string };
   };
   agentIntegrations?: {

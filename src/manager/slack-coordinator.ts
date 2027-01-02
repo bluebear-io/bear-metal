@@ -1,3 +1,4 @@
+import { reviewPrompt, reviewTool } from "./review.js";
 import { randomUUID } from "node:crypto";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -177,7 +178,23 @@ export class SlackCoordinator {
         const availableTs = new Set(thread.map((message) => message.ts));
         const edits = await this.input.db.listSlackPendingEdits(key);
         const sources = new Map(edits.map((edit) => [edit.ts, edit.originalTs]));
-        const batch = (await this.input.db.listSlackPendingMessages(key)).filter((ts) => availableTs.has(sources.get(ts) ?? ts));
+        const sourceUsers = new Map(thread.filter((message) => message.user).map((message) => [message.ts, message.user!]));
+        for (const edit of edits) sourceUsers.set(edit.ts, edit.user);
+        let batch = (await this.input.db.listSlackPendingMessages(key)).filter((ts) => availableTs.has(sources.get(ts) ?? ts));
+        const review = await this.input.db.reviewForThread(key);
+        if (review && batch.length) {
+          const unauthorized = batch.filter(ts => sourceUsers.get(ts) !== review.user);
+          if (unauthorized.length) {
+            this.input.logger.warn({ key, unauthorized }, "Ignoring messages outside the review owner");
+            await this.input.db.markSlackMessagesProcessed(key, unauthorized);
+            batch = batch.filter(ts => sourceUsers.get(ts) === review.user);
+          }
+          if (batch.length && await this.input.linear.findUserIdByEmail(await this.input.api.getUserEmail(review.user)) !== review.owner) {
+            this.input.logger.warn({ key }, "Review owner mapping changed");
+            await this.input.db.markSlackMessagesProcessed(key, batch);
+            continue;
+          }
+        }
         const latestBatchTs = batch.at(-1);
         if (!latestBatchTs) continue;
         const activation = await this.input.db.getSlackThreadActivation(key);
@@ -211,9 +228,23 @@ export class SlackCoordinator {
             kind: task.state === "canceled" ? "task_cancel" : "task_ack",
             text: this.taskAcknowledgmentText(task, task.type === "coding" ? task.request.slice(0, 100) : undefined) });
         }
-        const sourceUsers = new Map(thread.filter((message) => message.user).map((message) => [message.ts, message.user!]));
-        for (const edit of edits) sourceUsers.set(edit.ts, edit.user);
-        const tools = this.createTools(key, batch, undefined, decisions, sourceUsers, undefined, (reply) => replies.push(reply), (sourceTs) => { unsubscribeTs = sourceTs; }, requiredResponses);
+        let tools = this.createTools(key, batch, undefined, decisions, sourceUsers, undefined, (reply) => replies.push(reply), (sourceTs) => { unsubscribeTs = sourceTs; }, requiredResponses);
+        let prompt: string;
+        if (review) {
+          const config = this.input.config.slack?.reviews;
+          if (!config) throw new Error("Slack review customization is required for review threads");
+          prompt = reviewPrompt(config.context, review, payload);
+          tools = tools.filter(tool => ["start_research", "get_thread_task", "get_message_revision"].includes(tool.name));
+          tools.push(reviewTool(config, review, latestBatchTs, sources.has(latestBatchTs), async (next, text) => {
+            const saved = await this.input.db.queueSlackCoordinationReply(key, { sourceTs: latestBatchTs, requestIndex: 1, text, direct: true });
+            if (saved.text !== text) throw new Error("Conflicting decision for this reply");
+            await this.input.db.saveReview(next);
+            replies.push(saved);
+            for (const ts of batch) decisions.add(ts);
+          }));
+        } else {
+          prompt = messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message"));
+        }
         const task: Task = {
           type: "coordinator",
           id: randomUUID(),
@@ -232,7 +263,7 @@ export class SlackCoordinator {
           gateway: this.input.gateway,
           getGithubToken: () => this.input.github.getInstallationToken(),
           tools,
-          prompt: messagePrompt(key, payload, tools.some((tool) => tool.name === "ignore_message")),
+          prompt,
           stopRequested: () => unsubscribeTs !== undefined,
           output: () => ({ replies: unsubscribeTs ? [] : replies.map((reply) => reply.text), decision: unsubscribeTs ? "Unsubscribed from this thread." : "Requests processed." }),
           validateOutcome: async () => assertDecisions(),

@@ -56,6 +56,17 @@ describe("configuration validation", () => {
     expect(validateBearMetalConfig({ ...config, slack: { ...slack, authorizeUser: () => true } }).slack?.authorizeUser).toBeDefined();
     expect(() => validateBearMetalConfig({ ...config, slack: { ...slack, authorizeUser: true } })).toThrow("config.slack.authorizeUser");
   });
+  it("rejects incomplete review customization before enabling Slack reviews", () => {
+    const slack = { notificationChannel: "C1", getBotToken: () => "token",
+      reviews: { context: "Review this proposal", opening: () => "Proposal", reminder: () => "Reminder" } };
+    expect(() => validateBearMetalConfig({ ...valid(), slack })).toThrow("config.slack.reviews.decisions");
+  });
+  it.each(["approve", "revise", "pending", "unknown"])("rejects unsafe follow-up decision %s", followUpDecision => {
+    const slack = { notificationChannel: "C1", getBotToken: () => "token",
+      reviews: { context: "Review", opening: () => "Proposal", reminder: () => "Reminder",
+        decisions: { approve: () => "Approved", revise: () => "Revised" }, followUpDecision } };
+    expect(() => validateBearMetalConfig({ ...valid(), slack })).toThrow("followUpDecision");
+  });
   it("validates the optional task API settings", () => {
     const config = valid();
     expect(validateBearMetalConfig({ ...config, taskApi: { getSigningSecret: () => "secret" } }).taskApi).toBeDefined();

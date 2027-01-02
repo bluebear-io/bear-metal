@@ -53,7 +53,24 @@ function makeCoordinator(input: {
     botUserId: "UBOT",
     linear: { findUserIdByEmail: async () => "linear-user-1", ...input.linear } as LinearIntegration,
     github: { getInstallationToken: async () => "token" } as ConstructorParameters<typeof SlackCoordinator>[0]["github"],
-    config: {} as ConstructorParameters<typeof SlackCoordinator>[0]["config"],
+    config: {
+      linear: { clientId: "test", getClientSecret: () => "secret" },
+      github: { appId: 1, installationId: 2, getPrivateKey: () => "key" },
+      llmProviders: {},
+      customizeTask: () => { throw new Error("Unexpected task"); },
+      slack: {
+        notificationChannel: "C1", getBotToken: () => "token",
+        reviews: {
+          context: "Use the project review policy",
+          opening: () => "Proposal", reminder: () => "Reminder",
+          decisions: {
+            approve: () => "Project decision: approve", revise: ({ brief }) => `Proposed: ${brief}`,
+            decline: () => "Declined", postpone: ({ until }) => `Scheduled: ${until}`,
+          },
+          followUpDecision: "postpone",
+        },
+      },
+    },
     logger: input.logger ?? createLogger({ name: "test", level: "silent" }),
     pollIntervalMs: 60_000, wakeResearch: input.wakeResearch ?? (() => {}), runAgent: input.runAgent,
   });
@@ -2067,4 +2084,88 @@ describe("Slack coordinator", () => {
       await db.close();
     }
   });
+});
+
+it("keeps review decisions bound to the DM owner and proposal", async () => {
+  const db = await makeDb();
+  const { api, replies } = makeApi([{ ts: "100.1", user: "U1", text: "go ahead" }]);
+  try {
+    await db.saveReview({ ...key, id: "review", user: "U1", owner: "linear-user-1", issue: "A-1", brief: "Fix pagination" });
+    await db.recordSlackMessage(key, "100.1");
+    const coordinator = makeCoordinator({ db, api, runAgent: async ({ tools, prompt }) => {
+      expect(prompt).toContain("Use the project review policy");
+      expect(prompt).toContain("Fix pagination");
+      if (tools.some(tool => tool.name === "create_ticket")) throw new Error("Review thread can delegate directly");
+      await tools.find(tool => tool.name === "review_decision")!.execute("decision", {
+        sourceTs: "100.1", decision: "approve",
+      }, undefined, undefined, {} as never);
+    } });
+    await coordinator.wake(key);
+    expect(replies).toContain("Project decision: approve");
+    expect(await db.reviewById("review")).toMatchObject({ sourceTs: "100.1", decision: "approve", brief: "Fix pagination" });
+    await db.recordSlackEdit(key, "100.2", "100.1", "U1", "Wait");
+    expect(await db.reviewById("review")).toMatchObject({ decision: "pending" });
+  } finally { await db.close(); }
+});
+
+it("keeps a previous approval on hold when research supersedes it", async () => {
+  const db = await makeDb();
+  try {
+    const review = { ...key, id: "one", user: "U1", owner: "linear-user-1", issue: "EX-1", brief: "First proposal" };
+    await db.saveReview(review);
+    await db.recordSlackMessage(key, "100.1");
+    await db.saveReview({ ...review, sourceTs: "100.1", decision: "approve" });
+    await db.markSlackMessagesProcessed(key, ["100.1"]);
+    await db.recordSlackMessage(key, "100.2");
+    await db.markSlackMessagesProcessed(key, ["100.2"]);
+    expect((await db.reviewById("one"))?.decision).toBe("pending");
+  } finally { await db.close(); }
+});
+
+it("orders decisions across second widths and rejects conflicting replays", async () => {
+  const db = await makeDb();
+  try {
+    const review = { ...key, threadTs: "99.0", id: "r", owner: "owner", user: "U", issue: "EX-1", brief: "Proposal" };
+    await db.saveReview(review);
+    const approval = { ...review, decision: "approve" as const, sourceTs: "100.1" };
+    await db.saveReview(approval);
+    await db.saveReview(approval);
+    await expect(db.saveReview({ ...approval, decision: "decline" })).rejects.toThrow();
+    expect((await db.reviewById("r"))?.decision).toBe("approve");
+  } finally { await db.close(); }
+});
+
+it("isolates a non-owner message from a valid reply in the same batch", async () => {
+  const db = await makeDb();
+  try {
+    await db.saveReview({ ...key, id: "r", owner: "linear-user-1", user: "U1", issue: "EX-1", brief: "Proposal" });
+    await db.recordSlackMessage(key, "100.1");
+    const { api } = makeApi([{ ts: "100.1", user: "U2", text: "go" }, { ts: "100.2", user: "U1", text: "decline" }]);
+    const coordinator = makeCoordinator({ db, api, runAgent: async ({ tools }) => {
+      await tools.find(t => t.name === "review_decision")!.execute("decision", {
+        sourceTs: "100.2", decision: "decline",
+      }, undefined, undefined, {} as never);
+    } });
+    await coordinator.wake(key);
+    expect(await db.listSlackPendingMessages(key)).toEqual([]);
+    expect((await db.reviewById("r"))?.decision).toBe("decline");
+  } finally { await db.close(); }
+});
+
+it("records a configured follow-up and rejects unconfigured decisions", async () => {
+  const db = await makeDb();
+  const until = new Date(Date.now() + 86400000).toISOString();
+  const { api, replies } = makeApi([{ ts: "100.1", user: "U1", text: "Tomorrow please" }]);
+  try {
+    await db.saveReview({ ...key, id: "later", user: "U1", owner: "linear-user-1", issue: "A-1", brief: "Scope" });
+    await db.recordSlackMessage(key, "100.1");
+    await makeCoordinator({ db, api, runAgent: async ({ tools }) => {
+      const tool = tools.find(t => t.name === "review_decision")!;
+      const decide = (decision: string) => tool.execute("decision", { sourceTs: "100.1", decision, until }, undefined, undefined, {} as never);
+      await expect(decide("unknown")).rejects.toThrow();
+      await decide("postpone");
+    } }).wake(key);
+    expect(await db.reviewById("later")).toMatchObject({ decision: "postpone", until });
+    expect(replies).toContain(`Scheduled: ${until}`);
+  } finally { await db.close(); }
 });

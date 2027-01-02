@@ -24,9 +24,10 @@ import { ManagerTicketHandler } from "./ticket-handler.js";
 import { createSlackEventsRouter } from "./slack-events.js";
 import { SlackThreadApi } from "./slack-thread-api.js";
 import { createReactionIntake } from "./slack-reaction-intake.js";
+import { escapeBrief, reviewText } from "./review.js";
 import { SlackCoordinator } from "./slack-coordinator.js";
 import { SlackResearchWorker } from "./slack-research.js";
-import { createTaskApiRouter } from "./task-api.js";
+import { createTaskApiRouter, IneligibleRecipient } from "./task-api.js";
 import { ApiTaskWorker } from "./api-task-worker.js";
 
 const runtimeConfig = loadConfig();
@@ -139,6 +140,7 @@ const tracePurgeTimer = setInterval(() => {
 
 let scheduler: Scheduler | null = null;
 let taskWorker: TaskWorker | null = null;
+let reviews: Parameters<typeof createTaskApiRouter>[0]["reviews"];
 let slackCoordinator: SlackCoordinator | null = null;
 let slackResearch: SlackResearchWorker | null = null;
 let slackEvents: ReturnType<typeof createSlackEventsRouter> | undefined;
@@ -150,6 +152,29 @@ if (!runtimeConfig.apiOnly && slack && slackToken && customizationConfig.slack?.
   const threadApi = new SlackThreadApi(slackRead, slack);
   const workspaceId = auth.team_id;
   const authorizeSlackUser = customizationConfig.slack.authorizeUser;
+  const reviewUser = async (issue: string, owner: string) => {
+    const ticket = await linear.getTicket(issue);
+    if (ticket.assignee?.id !== owner || !ticket.assignee.email) throw new IneligibleRecipient("Review ownership is unresolved");
+    const result = await slackRead.call("users.lookupByEmail", { email: ticket.assignee.email }) as { ok?: boolean; user?: { id: string } };
+    if (!result.ok || !result.user?.id) throw new Error("Cannot identify Slack recipient");
+    const member = await threadApi.getUser(result.user.id);
+    if (member.deleted || member.isBot || member.guest || member.teamId !== workspaceId ||
+        (authorizeSlackUser && !await authorizeSlackUser(member, workspaceId))) throw new IneligibleRecipient("Ineligible review recipient");
+    return member.id;
+  };
+  const reviewConfig = customizationConfig.slack.reviews;
+  if (reviewConfig) reviews = {
+    followUpDecision: reviewConfig.followUpDecision,
+    verifyRecipient: reviewUser,
+    async open(issue, user, brief, url) {
+      const text = reviewConfig.opening({ issueLink: `<${url}|${issue}>`, brief: escapeBrief(brief) });
+      const sent = await slack.openReview(user, reviewText(text));
+      return { ...sent, workspaceId, user };
+    },
+    async remind(review) {
+      await slack.postThreadMessage(review.channelId, review.threadTs, reviewText(reviewConfig.reminder({ issue: review.issue })));
+    },
+  };
   const reactionTrigger = customizationConfig.slack.reactionTrigger;
   const slackGatewayHandlers = createAgentToolHandlers({
     github: agentGithub,
@@ -212,6 +237,7 @@ if (!runtimeConfig.apiOnly && customizationConfig.taskApi) {
     signingSecret: await resolveSecret(customizationConfig.taskApi.getSigningSecret, "config.taskApi.getSigningSecret result"),
     logger,
     tickets,
+    reviews,
     wake: () => worker.wake(),
   });
 }

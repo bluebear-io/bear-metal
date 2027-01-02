@@ -401,3 +401,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS api_task_key ON tasks (api_idempotency_key);
 ALTER TABLE tasks ADD COLUMN api_ticket_issue_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS api_task_open_ticket ON tasks (api_ticket_issue_id)
   WHERE api_ticket_issue_id IS NOT NULL AND result_status IS NULL;
+
+CREATE TABLE IF NOT EXISTS slack_reviews (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  thread_ts TEXT NOT NULL,
+  record TEXT NOT NULL,
+  invalidated INTEGER NOT NULL DEFAULT 0,
+  source_ts TEXT NOT NULL,
+  UNIQUE (workspace_id, channel_id, thread_ts)
+);
+
+CREATE TABLE IF NOT EXISTS slack_review_deliveries (
+  id TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL
+);
